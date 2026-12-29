@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Calendar,
   ChevronLeft,
@@ -50,6 +50,8 @@ function AppShell() {
   const [editingEntry, setEditingEntry] = useState<FoodEntry | null>(null);
   const [exerciseModalOpen, setExerciseModalOpen] = useState(false);
   const [weightModalOpen, setWeightModalOpen] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const accountMenuRef = useRef<HTMLDivElement | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   const showToast = useCallback((msg: string) => {
@@ -61,6 +63,24 @@ function AppShell() {
     const t = window.setTimeout(() => setToastMsg(null), 2600);
     return () => window.clearTimeout(t);
   }, [toastMsg]);
+
+  useEffect(() => {
+    if (!accountMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (accountMenuRef.current && !accountMenuRef.current.contains(e.target as Node)) {
+        setAccountMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setAccountMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [accountMenuOpen]);
 
   const openAddFood = (meal: MealType) => {
     setEditingEntry(null);
@@ -235,26 +255,61 @@ function AppShell() {
               </button>
 
               {user ? (
-                <button
-                  type="button"
-                  id="account-menu-btn"
-                  className="account-btn"
-                  onClick={handleSignOut}
-                  aria-label="Sign out"
-                  title={`Signed in as ${user.email} — click to sign out`}
-                >
-                  {user.photoURL ? (
-                    <img src={user.photoURL} alt="" className="account-avatar" />
-                  ) : (
-                    <UserIcon size={17} />
+                <div className="account-menu-wrap" ref={accountMenuRef}>
+                  <button
+                    type="button"
+                    id="account-menu-btn"
+                    className="account-btn"
+                    onClick={() => setAccountMenuOpen((open) => !open)}
+                    aria-expanded={accountMenuOpen}
+                    aria-haspopup="menu"
+                    aria-label="Account menu"
+                    title={`Signed in as ${user.email}`}
+                  >
+                    <span className="account-avatar-wrap">
+                      {user.photoURL ? (
+                        <img src={user.photoURL} alt="" className="account-avatar" />
+                      ) : (
+                        <UserIcon size={17} />
+                      )}
+                      <span className="account-status-dot" aria-hidden="true" />
+                    </span>
+                    <span className="account-label">Account</span>
+                  </button>
+
+                  {accountMenuOpen && (
+                    <div
+                      id="account-menu-popover"
+                      className="account-popover"
+                      role="menu"
+                      aria-label="Account options"
+                    >
+                      <div>
+                        <div className="account-popover-status">Signed in</div>
+                        <div className="account-popover-name">{user.displayName || 'Google Account'}</div>
+                        <div className="account-popover-email">{user.email}</div>
+                      </div>
+                      <button
+                        type="button"
+                        id="account-signout-btn"
+                        className="btn btn-secondary btn-sm"
+                        role="menuitem"
+                        onClick={async () => {
+                          setAccountMenuOpen(false);
+                          await handleSignOut();
+                        }}
+                      >
+                        <LogOut size={14} />
+                        Sign out
+                      </button>
+                    </div>
                   )}
-                  <span className="account-label">Sign out</span>
-                </button>
+                </div>
               ) : (
                 <button
                   type="button"
                   id="header-signin-btn"
-                  className="account-btn"
+                  className="account-btn account-btn-signin"
                   onClick={handleSignIn}
                   aria-label="Sign in with Google"
                   disabled={!authReady}
