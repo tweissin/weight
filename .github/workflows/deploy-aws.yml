@@ -1,0 +1,142 @@
+name: Deploy Weight PWA to AWS
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'src/**'
+      - 'public/**'
+      - 'index.html'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'vite.config.ts'
+      - 'tsconfig.json'
+      - 'firebase-applet-config.json'
+      - '.github/workflows/deploy-aws.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-aws-weight
+  cancel-in-progress: false
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy:
+    name: Build and Deploy to S3 + CloudFront
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate AWS configuration
+        id: config
+        env:
+          CFG_BUCKET: ${{ vars.AWS_S3_BUCKET || secrets.AWS_S3_BUCKET }}
+          CFG_DIST_ID: ${{ vars.AWS_CLOUDFRONT_DISTRIBUTION_ID || secrets.AWS_CLOUDFRONT_DISTRIBUTION_ID }}
+          CFG_REGION: ${{ vars.AWS_REGION || secrets.AWS_REGION || 'us-east-1' }}
+          CFG_PREFIX: ${{ vars.AWS_S3_PREFIX || secrets.AWS_S3_PREFIX || 'weight' }}
+          HAS_ROLE: ${{ secrets.AWS_ROLE_ARN != '' }}
+          HAS_KEYS: ${{ secrets.AWS_ACCESS_KEY_ID != '' && secrets.AWS_SECRET_ACCESS_KEY != '' }}
+        run: |
+          BUCKET="${CFG_BUCKET#s3://}"
+          BUCKET="${BUCKET%/}"
+          PREFIX="$(printf '%s' "${CFG_PREFIX}" | sed 's#^/*##; s#/*$##')"
+
+          if [ -z "${BUCKET}" ]; then
+            echo "::error::Missing AWS_S3_BUCKET. Add it under Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+          if [ -z "${PREFIX}" ] || [ "${PREFIX}" = "." ] || [ "${PREFIX}" = ".." ]; then
+            echo "::error::Refusing to sync to an empty or unsafe AWS_S3_PREFIX ('${CFG_PREFIX}') so sibling apps in the bucket are never touched."
+            exit 1
+          fi
+
+          if [ "${HAS_ROLE}" != "true" ] && [ "${HAS_KEYS}" != "true" ]; then
+            echo "::error::Missing AWS credentials. Set either AWS_ROLE_ARN (recommended OIDC) or both AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY in GitHub Actions secrets."
+            exit 1
+          fi
+
+          echo "bucket=${BUCKET}" >> "${GITHUB_OUTPUT}"
+          echo "prefix=${PREFIX}" >> "${GITHUB_OUTPUT}"
+          echo "dist_id=${CFG_DIST_ID}" >> "${GITHUB_OUTPUT}"
+          echo "region=${CFG_REGION}" >> "${GITHUB_OUTPUT}"
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build production PWA bundle
+        run: npm run build
+
+      - name: Configure AWS credentials (OIDC)
+        if: ${{ secrets.AWS_ROLE_ARN != '' }}
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ steps.config.outputs.region }}
+
+      - name: Configure AWS credentials (Access Keys)
+        if: ${{ secrets.AWS_ROLE_ARN == '' }}
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ steps.config.outputs.region }}
+
+      - name: Sync dist/ to S3 prefix
+        env:
+          BUCKET: ${{ steps.config.outputs.bucket }}
+          PREFIX: ${{ steps.config.outputs.prefix }}
+        run: |
+          echo "Deploying dist/ to s3://${BUCKET}/${PREFIX}/"
+
+          # Hashed immutable assets
+          aws s3 sync dist/assets "s3://${BUCKET}/${PREFIX}/assets" \
+            --delete \
+            --cache-control "public, max-age=31536000, immutable"
+
+          # Static icons and non-shell assets
+          aws s3 sync dist "s3://${BUCKET}/${PREFIX}" \
+            --delete \
+            --exclude "assets/*" \
+            --exclude "index.html" \
+            --exclude "sw.js" \
+            --exclude "manifest.json" \
+            --cache-control "public, max-age=86400"
+
+          # App shell files: always revalidate so PWA updates roll out immediately
+          aws s3 cp dist/index.html "s3://${BUCKET}/${PREFIX}/index.html" \
+            --content-type "text/html; charset=utf-8" \
+            --cache-control "no-cache, no-store, must-revalidate"
+
+          aws s3 cp dist/sw.js "s3://${BUCKET}/${PREFIX}/sw.js" \
+            --content-type "application/javascript; charset=utf-8" \
+            --cache-control "no-cache, no-store, must-revalidate"
+
+          aws s3 cp dist/manifest.json "s3://${BUCKET}/${PREFIX}/manifest.json" \
+            --content-type "application/manifest+json; charset=utf-8" \
+            --cache-control "no-cache, no-store, must-revalidate"
+
+      - name: Invalidate CloudFront cache
+        if: ${{ steps.config.outputs.dist_id != '' }}
+        env:
+          DIST_ID: ${{ steps.config.outputs.dist_id }}
+          PREFIX: ${{ steps.config.outputs.prefix }}
+        run: |
+          aws cloudfront create-invalidation \
+            --distribution-id "${DIST_ID}" \
+            --paths "/${PREFIX}" "/${PREFIX}/*"

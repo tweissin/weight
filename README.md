@@ -41,11 +41,63 @@ Open `http://localhost:5173/weight/`. (`localhost` is already authorized for Goo
 ## Production Static Build (AWS S3 / CloudFront `/weight/`)
 
 ```bash
+npm ci
 npm run typecheck
 npm run build
 ```
 
-Upload the contents of `dist/` to your `/weight/` S3/CloudFront path. Vite is configured with `base: '/weight/'`, and `public/manifest.json` + `public/sw.js` are scoped to `/weight/`.
+Vite is configured with `base: '/weight/'`, and `public/manifest.json` + `public/sw.js` are scoped to `/weight/`.
+
+## Automated AWS S3 + CloudFront Deployment (GitHub Actions)
+
+[`.github/workflows/deploy-aws.yml`](.github/workflows/deploy-aws.yml) automatically builds and syncs `dist/` to `s3://<bucket>/<prefix>/` and invalidates CloudFront whenever changes land on `main` (or when triggered manually via **Actions → Deploy Weight PWA to AWS → Run workflow**).
+
+### 1. Configure GitHub Secrets / Variables
+
+In `tweissin/weight` → **Settings → Secrets and variables → Actions**, add:
+
+| Name | Where | Required | Description |
+| --- | --- | --- | --- |
+| `AWS_ROLE_ARN` | Secret | Choose OIDC *or* Keys | IAM role ARN trusted for GitHub OIDC (`repo:tweissin/weight:ref:refs/heads/main`) — recommended |
+| `AWS_ACCESS_KEY_ID` | Secret | If not using `AWS_ROLE_ARN` | IAM access key ID |
+| `AWS_SECRET_ACCESS_KEY` | Secret | If not using `AWS_ROLE_ARN` | IAM secret access key |
+| `AWS_S3_BUCKET` | Variable or Secret | Yes | S3 bucket backing `www.tomweissinger.com` (e.g. `my-site-bucket`) |
+| `AWS_CLOUDFRONT_DISTRIBUTION_ID` | Variable or Secret | Recommended | CloudFront distribution ID to invalidate `/weight` and `/weight/*` |
+| `AWS_REGION` | Variable or Secret | Optional | Defaults to `us-east-1` |
+| `AWS_S3_PREFIX` | Variable or Secret | Optional | Defaults to `weight` (never deletes outside this prefix) |
+
+### 2. Minimal IAM Policy (scoped only to `/weight/*`)
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["s3:ListBucket"],
+      "Resource": "arn:aws:s3:::YOUR_BUCKET",
+      "Condition": {
+        "StringLike": { "s3:prefix": ["weight", "weight/*"] }
+      }
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["s3:PutObject", "s3:DeleteObject", "s3:GetObject"],
+      "Resource": "arn:aws:s3:::YOUR_BUCKET/weight/*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["cloudfront:CreateInvalidation"],
+      "Resource": "arn:aws:cloudfront::YOUR_ACCOUNT_ID:distribution/YOUR_DISTRIBUTION_ID"
+    }
+  ]
+}
+```
+
+### 3. CloudFront Routing & Auth
+
+- Route `/weight` and `/weight/*` to the S3 origin (same pattern as `/finance/*`), rewriting `/weight` or `/weight/` (and unknown SPA subpaths under `/weight/`) to `/weight/index.html`.
+- `tomweissinger.com` and `www.tomweissinger.com` are already authorized for Google Sign-In on `shopping-list-c3ab2`.
 
 ## Shared Firestore Rules Warning
 
