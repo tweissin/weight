@@ -1,4 +1,4 @@
-const CACHE_NAME = 'calora-weight-v1';
+const CACHE_NAME = 'calora-weight-v2';
 const BASE_PATH = '/weight/';
 const APP_SHELL = [
   '/weight/',
