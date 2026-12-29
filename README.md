@@ -94,47 +94,55 @@ In `tweissin/weight` → **Settings → Secrets and variables → Actions**, add
 }
 ```
 
-### 2b. Provision IAM via CloudFormation (local AWS CLI)
+### 2b. Provision S3 Bucket, OAC, SPA Rewrite & IAM via CloudFormation (local AWS CLI)
 
-Instead of clicking through the IAM console, run [`infra/github-deploy-iam.yaml`](infra/github-deploy-iam.yaml) locally with your AWS CLI:
+[`infra/weight-aws.yaml`](infra/weight-aws.yaml) **auto-creates a private encrypted S3 bucket** (plus CloudFront OAC, bucket policy, `/weight` SPA rewrite CloudFront Function, and the least-privilege IAM deployer) by default — you only need your existing `CloudFrontDistributionId`:
 
-**Option A — IAM User + Access Key (`AccessKeyUser`, default):**
+**Option A — Auto-create bucket + IAM User + Access Key (default):**
 
 ```bash
 aws cloudformation deploy \
-  --stack-name weight-github-deploy \
-  --template-file infra/github-deploy-iam.yaml \
+  --stack-name weight-pwa-aws \
+  --template-file infra/weight-aws.yaml \
   --capabilities CAPABILITY_NAMED_IAM \
   --parameter-overrides \
-    BucketName=YOUR_BUCKET \
-    CloudFrontDistributionId=YOUR_DISTRIBUTION_ID \
-    S3Prefix=weight
+    CloudFrontDistributionId=YOUR_DISTRIBUTION_ID
+
+# View outputs (including auto-generated BucketName, OAC ID, and CloudFront Function name):
+aws cloudformation describe-stacks \
+  --stack-name weight-pwa-aws \
+  --query "Stacks[0].Outputs" \
+  --output table
 
 # Generate the access key and secret (not stored in CloudFormation state):
 aws iam create-access-key --user-name github-weight-deploy
 ```
 
-**Option B — Keyless GitHub OIDC Role (`GitHubOIDC`, recommended):**
+*(Pass `BucketName=your-custom-name` to choose a specific bucket name, or `CreateBucket=false BucketName=YOUR_EXISTING_BUCKET` to reuse an existing bucket and only create the IAM deployer.)*
+
+**Option B — Auto-create bucket + Keyless GitHub OIDC Role (`GitHubOIDC`, recommended):**
 
 ```bash
 # Set CreateGitHubOidcProvider=true only if token.actions.githubusercontent.com
 # does not already exist in your AWS account.
 aws cloudformation deploy \
-  --stack-name weight-github-deploy \
-  --template-file infra/github-deploy-iam.yaml \
+  --stack-name weight-pwa-aws \
+  --template-file infra/weight-aws.yaml \
   --capabilities CAPABILITY_NAMED_IAM \
   --parameter-overrides \
-    BucketName=YOUR_BUCKET \
     CloudFrontDistributionId=YOUR_DISTRIBUTION_ID \
-    S3Prefix=weight \
     AuthMode=GitHubOIDC \
     CreateGitHubOidcProvider=false
 
 aws cloudformation describe-stacks \
-  --stack-name weight-github-deploy \
-  --query "Stacks[0].Outputs[?OutputKey=='DeployRoleArn'].OutputValue" \
-  --output text
+  --stack-name weight-pwa-aws \
+  --query "Stacks[0].Outputs" \
+  --output table
 ```
+
+After running the stack (when `CreateBucket=true`), attach the new resources to your existing CloudFront distribution in two quick clicks:
+1. **Origins → Create origin:** Pick the new `BucketRegionalDomainName` bucket, choose **Origin access control settings**, and select the `weight-pwa-aws-s3-oac` OAC.
+2. **Behaviors → Create behavior:** Path pattern `/weight*` → select the new S3 origin → under **Function associations → Viewer request**, choose **CloudFront Functions** and select `weight-pwa-aws-spa-rewrite`.
 
 ### 3. CloudFront Routing & Auth
 
