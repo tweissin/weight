@@ -38,7 +38,6 @@ jobs:
         env:
           CFG_BUCKET: ${{ vars.AWS_S3_BUCKET || secrets.AWS_S3_BUCKET }}
           CFG_DIST_ID: ${{ vars.AWS_CLOUDFRONT_DISTRIBUTION_ID || secrets.AWS_CLOUDFRONT_DISTRIBUTION_ID }}
-          CFG_REGION: ${{ vars.AWS_REGION || secrets.AWS_REGION || 'us-east-1' }}
           CFG_PREFIX: ${{ vars.AWS_S3_PREFIX || secrets.AWS_S3_PREFIX || 'weight' }}
           HAS_ROLE: ${{ secrets.AWS_ROLE_ARN != '' }}
           HAS_KEYS: ${{ secrets.AWS_ACCESS_KEY_ID != '' && secrets.AWS_SECRET_ACCESS_KEY != '' }}
@@ -62,10 +61,17 @@ jobs:
             exit 1
           fi
 
-          echo "bucket=${BUCKET}" >> "${GITHUB_OUTPUT}"
-          echo "prefix=${PREFIX}" >> "${GITHUB_OUTPUT}"
-          echo "dist_id=${CFG_DIST_ID}" >> "${GITHUB_OUTPUT}"
-          echo "region=${CFG_REGION}" >> "${GITHUB_OUTPUT}"
+          if [ "${HAS_ROLE}" = "true" ]; then
+            echo "use_oidc=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "use_oidc=false" >> "${GITHUB_OUTPUT}"
+          fi
+
+          if [ -n "${CFG_DIST_ID}" ]; then
+            echo "has_dist_id=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "has_dist_id=false" >> "${GITHUB_OUTPUT}"
+          fi
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
@@ -83,25 +89,29 @@ jobs:
         run: npm run build
 
       - name: Configure AWS credentials (OIDC)
-        if: ${{ secrets.AWS_ROLE_ARN != '' }}
+        if: steps.config.outputs.use_oidc == 'true'
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
-          aws-region: ${{ steps.config.outputs.region }}
+          aws-region: ${{ vars.AWS_REGION || secrets.AWS_REGION || 'us-east-1' }}
 
       - name: Configure AWS credentials (Access Keys)
-        if: ${{ secrets.AWS_ROLE_ARN == '' }}
+        if: steps.config.outputs.use_oidc != 'true'
         uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-region: ${{ steps.config.outputs.region }}
+          aws-region: ${{ vars.AWS_REGION || secrets.AWS_REGION || 'us-east-1' }}
 
       - name: Sync dist/ to S3 prefix
         env:
-          BUCKET: ${{ steps.config.outputs.bucket }}
-          PREFIX: ${{ steps.config.outputs.prefix }}
+          CFG_BUCKET: ${{ vars.AWS_S3_BUCKET || secrets.AWS_S3_BUCKET }}
+          CFG_PREFIX: ${{ vars.AWS_S3_PREFIX || secrets.AWS_S3_PREFIX || 'weight' }}
         run: |
+          BUCKET="${CFG_BUCKET#s3://}"
+          BUCKET="${BUCKET%/}"
+          PREFIX="$(printf '%s' "${CFG_PREFIX}" | sed 's#^/*##; s#/*$##')"
+
           echo "Deploying dist/ to s3://${BUCKET}/${PREFIX}/"
 
           # Hashed immutable assets
@@ -132,11 +142,12 @@ jobs:
             --cache-control "no-cache, no-store, must-revalidate"
 
       - name: Invalidate CloudFront cache
-        if: ${{ steps.config.outputs.dist_id != '' }}
+        if: steps.config.outputs.has_dist_id == 'true'
         env:
-          DIST_ID: ${{ steps.config.outputs.dist_id }}
-          PREFIX: ${{ steps.config.outputs.prefix }}
+          DIST_ID: ${{ vars.AWS_CLOUDFRONT_DISTRIBUTION_ID || secrets.AWS_CLOUDFRONT_DISTRIBUTION_ID }}
+          CFG_PREFIX: ${{ vars.AWS_S3_PREFIX || secrets.AWS_S3_PREFIX || 'weight' }}
         run: |
+          PREFIX="$(printf '%s' "${CFG_PREFIX}" | sed 's#^/*##; s#/*$##')"
           aws cloudfront create-invalidation \
             --distribution-id "${DIST_ID}" \
             --paths "/${PREFIX}" "/${PREFIX}/*"
