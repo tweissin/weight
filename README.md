@@ -94,6 +94,48 @@ In `tweissin/weight` → **Settings → Secrets and variables → Actions**, add
 }
 ```
 
+### 2b. Provision IAM via CloudFormation (local AWS CLI)
+
+Instead of clicking through the IAM console, run [`infra/github-deploy-iam.yaml`](infra/github-deploy-iam.yaml) locally with your AWS CLI:
+
+**Option A — IAM User + Access Key (`AccessKeyUser`, default):**
+
+```bash
+aws cloudformation deploy \
+  --stack-name weight-github-deploy \
+  --template-file infra/github-deploy-iam.yaml \
+  --capabilities CAPABILITY_NAMED_IAM \
+  --parameter-overrides \
+    BucketName=YOUR_BUCKET \
+    CloudFrontDistributionId=YOUR_DISTRIBUTION_ID \
+    S3Prefix=weight
+
+# Generate the access key and secret (not stored in CloudFormation state):
+aws iam create-access-key --user-name github-weight-deploy
+```
+
+**Option B — Keyless GitHub OIDC Role (`GitHubOIDC`, recommended):**
+
+```bash
+# Set CreateGitHubOidcProvider=true only if token.actions.githubusercontent.com
+# does not already exist in your AWS account.
+aws cloudformation deploy \
+  --stack-name weight-github-deploy \
+  --template-file infra/github-deploy-iam.yaml \
+  --capabilities CAPABILITY_NAMED_IAM \
+  --parameter-overrides \
+    BucketName=YOUR_BUCKET \
+    CloudFrontDistributionId=YOUR_DISTRIBUTION_ID \
+    S3Prefix=weight \
+    AuthMode=GitHubOIDC \
+    CreateGitHubOidcProvider=false
+
+aws cloudformation describe-stacks \
+  --stack-name weight-github-deploy \
+  --query "Stacks[0].Outputs[?OutputKey=='DeployRoleArn'].OutputValue" \
+  --output text
+```
+
 ### 3. CloudFront Routing & Auth
 
 - Route `/weight` and `/weight/*` to the S3 origin (same pattern as `/finance/*`), rewriting `/weight` or `/weight/` (and unknown SPA subpaths under `/weight/`) to `/weight/index.html`.
