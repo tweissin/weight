@@ -417,3 +417,193 @@ export function clampNumber(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return min;
   return Math.min(max, Math.max(min, value));
 }
+
+export interface DailySummaryMealTotals {
+  count: number;
+  calories: number;
+  proteinG: number;
+  carbsG: number;
+  fatG: number;
+  satFatG: number;
+  sodiumMg: number;
+  fiberG: number;
+  suggested: {
+    calories: number;
+    proteinG: number;
+    satFatG: number;
+    sodiumMg: number;
+    fiberG: number;
+  };
+}
+
+export interface DailySummaryResult {
+  date: string;
+  hasSavedProfile: boolean;
+  budget: {
+    dailyCalorieBudget: number;
+    addExerciseBonus: boolean;
+    exerciseCaloriesBurned: number;
+    effectiveBudget: number;
+    foodCalories: number;
+    remainingCalories: number;
+  };
+  nutrients: {
+    totals: {
+      proteinG: number;
+      carbsG: number;
+      fatG: number;
+      satFatG: number;
+      sodiumMg: number;
+      fiberG: number;
+    };
+    targets: {
+      proteinGoalG: number;
+      satFatLimitG: number;
+      sodiumLimitMg: number;
+      fiberGoalG: number;
+      carbsPct: number;
+      fatPct: number;
+      proteinPct: number;
+    };
+  };
+  meals: Record<MealType, DailySummaryMealTotals>;
+  dailyStatus: {
+    isDoneLogging: boolean;
+    waterOz: number;
+    waterGoalOz: number;
+  };
+}
+
+/** Pure daily summary matching CalorieRing/LogView and functions/src/summary.js. */
+export function computeDailySummary(params: {
+  date: string;
+  profile: WeightProfileData;
+  hasSavedProfile: boolean;
+  foodEntries: Pick<
+    FoodEntry,
+    'mealType' | 'calories' | 'proteinG' | 'carbsG' | 'fatG' | 'satFatG' | 'sodiumMg' | 'fiberG'
+  >[];
+  exerciseEntries: { caloriesBurned: number }[];
+  dailyStatus?: Pick<DailyStatus, 'isDoneLogging' | 'waterOz' | 'waterGoalOz'> | null;
+}): DailySummaryResult {
+  const { date, profile, hasSavedProfile, foodEntries, exerciseEntries, dailyStatus } = params;
+  const mealSuggestions = calculateMealSuggestions(profile);
+  const mealOrder: MealType[] = ['breakfast', 'lunch', 'dinner', 'snacks'];
+
+  const meals = {} as Record<MealType, DailySummaryMealTotals>;
+  for (const mealType of mealOrder) {
+    const sug = mealSuggestions.find((m) => m.mealType === mealType)!;
+    meals[mealType] = {
+      count: 0,
+      calories: 0,
+      proteinG: 0,
+      carbsG: 0,
+      fatG: 0,
+      satFatG: 0,
+      sodiumMg: 0,
+      fiberG: 0,
+      suggested: {
+        calories: sug.calories,
+        proteinG: sug.proteinG,
+        satFatG: sug.satFatG,
+        sodiumMg: sug.sodiumMg,
+        fiberG: sug.fiberG,
+      },
+    };
+  }
+
+  let foodCalories = 0;
+  let proteinG = 0;
+  let carbsG = 0;
+  let fatG = 0;
+  let satFatG = 0;
+  let sodiumMg = 0;
+  let fiberG = 0;
+
+  for (const f of foodEntries) {
+    const cal = Number(f.calories) || 0;
+    const p = Number(f.proteinG) || 0;
+    const c = Number(f.carbsG) || 0;
+    const ft = Number(f.fatG) || 0;
+    const sf = Number(f.satFatG) || 0;
+    const na = Number(f.sodiumMg) || 0;
+    const fib = Number(f.fiberG) || 0;
+
+    foodCalories += cal;
+    proteinG += p;
+    carbsG += c;
+    fatG += ft;
+    satFatG += sf;
+    sodiumMg += na;
+    fiberG += fib;
+
+    const bucket = meals[f.mealType];
+    if (bucket) {
+      bucket.count += 1;
+      bucket.calories += cal;
+      bucket.proteinG += p;
+      bucket.carbsG += c;
+      bucket.fatG += ft;
+      bucket.satFatG += sf;
+      bucket.sodiumMg += na;
+      bucket.fiberG += fib;
+    }
+  }
+
+  for (const mealType of mealOrder) {
+    const b = meals[mealType];
+    b.calories = Math.round(b.calories);
+    b.proteinG = roundNutrient(b.proteinG, 1);
+    b.carbsG = roundNutrient(b.carbsG, 1);
+    b.fatG = roundNutrient(b.fatG, 1);
+    b.satFatG = roundNutrient(b.satFatG, 1);
+    b.sodiumMg = Math.round(b.sodiumMg);
+    b.fiberG = roundNutrient(b.fiberG, 1);
+  }
+
+  const exerciseCaloriesBurned = Math.round(
+    exerciseEntries.reduce((sum, e) => sum + (Number(e.caloriesBurned) || 0), 0),
+  );
+  const roundedFoodCalories = Math.round(foodCalories);
+  const effectiveBudget =
+    profile.dailyCalorieBudget + (profile.addExerciseBonus ? exerciseCaloriesBurned : 0);
+
+  return {
+    date,
+    hasSavedProfile,
+    budget: {
+      dailyCalorieBudget: profile.dailyCalorieBudget,
+      addExerciseBonus: profile.addExerciseBonus,
+      exerciseCaloriesBurned,
+      effectiveBudget,
+      foodCalories: roundedFoodCalories,
+      remainingCalories: effectiveBudget - roundedFoodCalories,
+    },
+    nutrients: {
+      totals: {
+        proteinG: roundNutrient(proteinG, 1),
+        carbsG: roundNutrient(carbsG, 1),
+        fatG: roundNutrient(fatG, 1),
+        satFatG: roundNutrient(satFatG, 1),
+        sodiumMg: Math.round(sodiumMg),
+        fiberG: roundNutrient(fiberG, 1),
+      },
+      targets: {
+        proteinGoalG: profile.proteinGoalG,
+        satFatLimitG: profile.satFatLimitG,
+        sodiumLimitMg: profile.sodiumLimitMg,
+        fiberGoalG: profile.fiberGoalG,
+        carbsPct: profile.carbsPct,
+        fatPct: profile.fatPct,
+        proteinPct: profile.proteinPct,
+      },
+    },
+    meals,
+    dailyStatus: {
+      isDoneLogging: dailyStatus?.isDoneLogging ?? false,
+      waterOz: dailyStatus?.waterOz ?? 0,
+      waterGoalOz: dailyStatus?.waterGoalOz ?? profile.dailyWaterGoalOz,
+    },
+  };
+}
+

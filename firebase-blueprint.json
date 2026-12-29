@@ -61,6 +61,8 @@
         "sodiumMg": { "type": "number" },
         "fiberG": { "type": "number" },
         "isQuickAdd": { "type": "boolean" },
+        "version": { "type": "integer", "minimum": 1, "description": "Optional optimistic concurrency version incremented on every write." },
+        "source": { "type": "string", "enum": ["web", "muse"], "description": "Optional immutable entry provenance." },
         "createdAt": { "type": "string", "format": "firestore-timestamp", "description": "Firestore server timestamp." },
         "updatedAt": { "type": "string", "format": "firestore-timestamp", "description": "Firestore server timestamp." }
       },
@@ -138,6 +140,8 @@
         "sodiumMg": { "type": "number" },
         "fiberG": { "type": "number" },
         "isFavorite": { "type": "boolean" },
+        "version": { "type": "integer", "minimum": 1, "description": "Optional optimistic concurrency version incremented on every write." },
+        "source": { "type": "string", "enum": ["web", "muse"], "description": "Optional immutable entry provenance." },
         "createdAt": { "type": "string", "format": "firestore-timestamp", "description": "Firestore server timestamp." },
         "updatedAt": { "type": "string", "format": "firestore-timestamp", "description": "Firestore server timestamp." }
       },

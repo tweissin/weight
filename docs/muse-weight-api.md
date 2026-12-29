@@ -2,7 +2,7 @@
 
 Design document for adding authenticated read/write food-logging access (`GET /summary`, `GET /foods`, `POST /foods`, `PATCH /foods/:id`, `GET /custom-foods`, `POST /custom-foods`, `PATCH /custom-foods/:id`) so Muse can record foods eaten via chat/voice, using per-person `uid`-bound scoped bearer tokens, optimistic concurrency, idempotency, rate limiting, and atomic audit logging.
 
-- **Status:** Revised design (2026-12-29, post-review amendments applied) — Phase A (Food Read/Write + Custom Foods + Daily Summary) ready to build; Phase B (Exercise, Weigh-Ins, Water/Daily Status) and Phase C (Kathy rollout) deferred
+- **Status:** Deployed & live (2026-12-29) — Phase 0 (rules & indexes live), Phase 1 (infra/secret/TTLs live), and Phase 2 (`museWeightApi` live + 19/19 tests passing; web client PR pending merge) complete; Phase 3 (Muse skill wiring & end-to-end tests) next; Phase B and Phase C deferred
 - **Related:** [README](../README.md) | [Firestore Data Blueprint](../firebase-blueprint.json) | [Firestore Security Rules](../firestore.rules)
 - **Scope decision:** Build and prove Phase A food logging + the `uid`-bound scoped token model with Tom's Muse first. Revisit Phase B (exercise, weigh-ins, water/done logging) and Phase C (Kathy's isolated account) only after Phase A is proven live.
 
@@ -13,9 +13,9 @@ Design document for adding authenticated read/write food-logging access (`GET /s
 - **Dedicated Cloud Function v2 (`museWeightApi`):** Completely separate from `museShoppingApi` in project `shopping-list-c3ab2`
   - Region: `us-central1`
   - Runtime: Node.js 22
-  - Memory / Scaling: `256Mi`, `maxInstances: 2`, `concurrency: 20`
+  - Memory / CPU / Scaling: `256Mi`, `1` CPU, `maxInstances: 2`, `concurrency: 20`
   - Access: `--allow-unauthenticated` (`invoker: "public"`), `cors: false` (server-to-server; auth enforced in code via Bearer token)
-  - Base URL: Cloud Run / Cloud Functions v2 HTTPS URI returned by `gcloud functions describe` (e.g., `https://us-central1-shopping-list-c3ab2.cloudfunctions.net/museWeightApi` or `https://museweightapi-<hash>-uc.a.run.app`)
+  - Base URL: `https://us-central1-shopping-list-c3ab2.cloudfunctions.net/museWeightApi` (Cloud Run URI: `https://museweightapi-z2wvep5xea-uc.a.run.app`, revision `museweightapi-00001-xis`)
   - *Memory note:* `256Mi` with the Firebase Admin SDK and in-memory sorting of up to 90 days of entries is expected to fit comfortably, but cold-start latency and peak RSS must be monitored in Phase 2 smoke tests (bump to `512Mi` if needed).
 - **Dedicated keyless runtime service account:**
   - `muse-weight-writer@shopping-list-c3ab2.iam.gserviceaccount.com`
@@ -377,10 +377,10 @@ Applied on `POST` and `PATCH` before computing `requestHash` and diffs:
 
 > **Staging / single-DB strategy:** Calora shares the single `(default)` Firestore database in `shopping-list-c3ab2`. Smoke test live writes with clearly labeled throwaway entries on **today's** date and delete them in the Calora web app afterward.
 
-1. **Phase 0 — Rules, Indexes & Client Compatibility (Pending):** Apply `firestore.rules` + `AppContext.tsx` changes from Section 8, re-audit with `firebase-rules-auditor` (`>= 4/5` on `weight_*`, `shopping_*` preserved verbatim), deploy rules, and create `(ownerId ASC, date ASC)` composite indexes.
-2. **Phase 1 — Provision Infrastructure (Pending):** Run Section 11 Phase 1 commands to create keyless `muse-weight-writer`, grant minimal IAM roles, store SHA-256 hashed `MUSE_WEIGHT_API_TOKENS` (Tom's Phase A scopes + Firebase Auth `uid`), bind secret-scoped `secretAccessor`, and enable Firestore TTL policies on `expiresAt`.
-3. **Phase 2 — Build, Test, Deploy & Verify Live Contract (Pending):** Build `functions/` implementing `museWeightApi`, pass the test checklist below, deploy via Section 11 Phase 2, and monitor cold-start latency and peak RSS against `256Mi`.
-4. **Phase 3 — Muse Integration (Pending):** Generate raw token locally, store in Muse's Secure Vault entry card, configure Muse's food-logging skill with Section 4's rules (UUID-per-item keys, `If-Match`, explicit local dates, estimation confidence, no meal data in `MEMORY.md`), and run end-to-end voice/chat tests.
+1. **Phase 0 — Rules, Indexes & Client Compatibility (Done 2026-12-29; web PR pending merge):** Updated `firestore.rules` (audited 4/5 independently on `weight_*`, `shopping_*` preserved verbatim) and released to `cloud.firestore/(default)` (`ruleset 3c9cf5b0-6d8c-4cab-ba11-aa4dce41c4fc`); created `READY` `(ownerId ASC, date ASC)` composite indexes on `weight_food_entries` and `weight_exercise_entries`; updated `AppContext.tsx` to stamp `version: 1, source: 'web'` and increment `version` transactionally on edits.
+2. **Phase 1 — Provision Infrastructure (Done 2026-12-29):** Keyless `muse-weight-writer` SA (`roles/datastore.user`, `roles/logging.logWriter`), SHA-256 hashed `MUSE_WEIGHT_API_TOKENS` secret version `1` enabled, secret-scoped `roles/secretmanager.secretAccessor` bound on `MUSE_WEIGHT_API_TOKENS` only, and `ACTIVE` Firestore TTL policies on `expiresAt` for `weight_idempotency`, `weight_rate_limits`, and `weight_audit_log`.
+3. **Phase 2 — Build, Test, Deploy & Verify Live Contract (Done 2026-12-29):** Implemented `functions/` (`museWeightApi`), passed 19/19 tests (including concurrent `POST`/`PATCH`, `replayedDeleted`, rate limits, fail-closed secrets, DST dates, and cross-runtime `GET /summary` parity vs. `src/utils/calculations.ts`), deployed revision `museweightapi-00001-xis` (`ACTIVE`, `256Mi`, `1` CPU, `maxInstances: 2`, `concurrency: 20`), and verified `401 {"error":"unauthorized"}` with `cache-control: no-store` (confirming `MUSE_WEIGHT_API_TOKENS:1` passed cold-start validation).
+4. **Phase 3 — Muse Integration (Pending):** Confirm token is saved in Muse's Secure Vault entry card, wire Muse's food-logging skill with Section 4's rules and the live Base URL, merge the web client PR, and run end-to-end voice/chat tests.
 
 ### Phase 2 Test Plan Checklist
 
@@ -552,6 +552,7 @@ CLOUDSDK_CORE_INTERACTIVE_UX_STYLE=OFF gcloud functions deploy "${FUNCTION_NAME}
   --allow-unauthenticated \
   --service-account="${SA_EMAIL}" \
   --memory=256Mi \
+  --cpu=1 \
   --max-instances=2 \
   --concurrency=20 \
   --set-secrets="MUSE_WEIGHT_API_TOKENS=${SECRET_NAME}:1" \
