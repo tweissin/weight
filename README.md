@@ -160,5 +160,5 @@ After running the stack (when `CreateBucket=true`), attach the new resources to 
 - `npm run dev` — Start Vite dev server at `/weight/`
 - `npm run build` — Build production static PWA bundle into `dist/`
 - `npm run typecheck` — Run `tsc --noEmit`
-- `npm run start` — Serve `dist/` at `/weight/` using Express (`server.js`, used for Cloud Run preview)
+- `npm run preview` — Preview the production `dist/` build locally with Vite
 - `npm run lint:rules` — Lint `firestore.rules` with `@firebase/eslint-plugin-security-rules`
