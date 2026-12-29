@@ -51,8 +51,18 @@ function AppShell() {
   const [exerciseModalOpen, setExerciseModalOpen] = useState(false);
   const [weightModalOpen, setWeightModalOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
   const accountMenuRef = useRef<HTMLDivElement | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  const triggerSignIn = useCallback(async () => {
+    setSigningIn(true);
+    try {
+      await handleSignIn();
+    } finally {
+      setSigningIn(false);
+    }
+  }, [handleSignIn]);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -101,6 +111,55 @@ function AppShell() {
 
   const isToday = selectedDate === getTodayStr();
 
+  if (!authReady) {
+    return (
+      <main className="auth-gate" id="auth-loading">
+        <div className="auth-gate-card">
+          <img
+            src="/weight/favicon.svg"
+            alt="Calora logo"
+            className="auth-gate-logo"
+          />
+          <h1 className="auth-gate-title">Calora</h1>
+          <p className="auth-gate-subtitle">Checking sign-in…</p>
+        </div>
+      </main>
+    );
+  }
+
+  if (!user) {
+    return (
+      <main className="auth-gate" id="auth-gate">
+        <div className="auth-gate-card">
+          <img
+            src="/weight/favicon.svg"
+            alt="Calora logo"
+            className="auth-gate-logo"
+          />
+          <h1 className="auth-gate-title">Calora</h1>
+          <p className="auth-gate-subtitle">
+            Personal weight, calorie &amp; nutrition tracker
+          </p>
+          <div className="auth-gate-banners">
+            <AuthBanner />
+          </div>
+          <button
+            type="button"
+            id="auth-gate-signin-btn"
+            className="btn btn-primary auth-gate-btn"
+            onClick={triggerSignIn}
+            disabled={signingIn}
+          >
+            {signingIn ? 'Signing in…' : 'Sign in with Google'}
+          </button>
+          <p className="auth-gate-note">
+            Uses the same Google account as /shopping and /finance
+          </p>
+        </div>
+      </main>
+    );
+  }
+
   return (
     <div className="app-shell">
       {/* Desktop Left Rail */}
@@ -148,33 +207,25 @@ function AppShell() {
         </nav>
 
         <div className="rail-footer">
-          {user ? (
-            <>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                {user.photoURL ? (
-                  <img src={user.photoURL} alt="" className="account-avatar" />
-                ) : (
-                  <UserIcon size={18} />
-                )}
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ fontSize: '0.82rem', fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {user.displayName || 'Signed in'}
-                  </div>
-                  <div className="helper-note" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {user.email}
-                  </div>
-                </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            {user.photoURL ? (
+              <img src={user.photoURL} alt="" className="account-avatar" />
+            ) : (
+              <UserIcon size={18} />
+            )}
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: '0.82rem', fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {user.displayName || 'Signed in'}
               </div>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={handleSignOut}>
-                <LogOut size={14} />
-                Sign out
-              </button>
-            </>
-          ) : (
-            <button type="button" className="btn btn-primary btn-sm" onClick={handleSignIn}>
-              Sign in with Google
-            </button>
-          )}
+              <div className="helper-note" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {user.email}
+              </div>
+            </div>
+          </div>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={handleSignOut}>
+            <LogOut size={14} />
+            Sign out
+          </button>
         </div>
       </aside>
 
@@ -254,70 +305,56 @@ function AppShell() {
                 Log Food
               </button>
 
-              {user ? (
-                <div className="account-menu-wrap" ref={accountMenuRef}>
-                  <button
-                    type="button"
-                    id="account-menu-btn"
-                    className="account-btn"
-                    onClick={() => setAccountMenuOpen((open) => !open)}
-                    aria-expanded={accountMenuOpen}
-                    aria-haspopup="menu"
-                    aria-label="Account menu"
-                    title={`Signed in as ${user.email}`}
-                  >
-                    <span className="account-avatar-wrap">
-                      {user.photoURL ? (
-                        <img src={user.photoURL} alt="" className="account-avatar" />
-                      ) : (
-                        <UserIcon size={17} />
-                      )}
-                      <span className="account-status-dot" aria-hidden="true" />
-                    </span>
-                    <span className="account-label">Account</span>
-                  </button>
-
-                  {accountMenuOpen && (
-                    <div
-                      id="account-menu-popover"
-                      className="account-popover"
-                      role="menu"
-                      aria-label="Account options"
-                    >
-                      <div>
-                        <div className="account-popover-status">Signed in</div>
-                        <div className="account-popover-name">{user.displayName || 'Google Account'}</div>
-                        <div className="account-popover-email">{user.email}</div>
-                      </div>
-                      <button
-                        type="button"
-                        id="account-signout-btn"
-                        className="btn btn-secondary btn-sm"
-                        role="menuitem"
-                        onClick={async () => {
-                          setAccountMenuOpen(false);
-                          await handleSignOut();
-                        }}
-                      >
-                        <LogOut size={14} />
-                        Sign out
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ) : (
+              <div className="account-menu-wrap" ref={accountMenuRef}>
                 <button
                   type="button"
-                  id="header-signin-btn"
-                  className="account-btn account-btn-signin"
-                  onClick={handleSignIn}
-                  aria-label="Sign in with Google"
-                  disabled={!authReady}
+                  id="account-menu-btn"
+                  className="account-btn"
+                  onClick={() => setAccountMenuOpen((open) => !open)}
+                  aria-expanded={accountMenuOpen}
+                  aria-haspopup="menu"
+                  aria-label="Account menu"
+                  title={`Signed in as ${user.email}`}
                 >
-                  <UserIcon size={17} />
-                  <span className="account-label">Sign in</span>
+                  <span className="account-avatar-wrap">
+                    {user.photoURL ? (
+                      <img src={user.photoURL} alt="" className="account-avatar" />
+                    ) : (
+                      <UserIcon size={17} />
+                    )}
+                    <span className="account-status-dot" aria-hidden="true" />
+                  </span>
+                  <span className="account-label">Account</span>
                 </button>
-              )}
+
+                {accountMenuOpen && (
+                  <div
+                    id="account-menu-popover"
+                    className="account-popover"
+                    role="menu"
+                    aria-label="Account options"
+                  >
+                    <div>
+                      <div className="account-popover-status">Signed in</div>
+                      <div className="account-popover-name">{user.displayName || 'Google Account'}</div>
+                      <div className="account-popover-email">{user.email}</div>
+                    </div>
+                    <button
+                      type="button"
+                      id="account-signout-btn"
+                      className="btn btn-secondary btn-sm"
+                      role="menuitem"
+                      onClick={async () => {
+                        setAccountMenuOpen(false);
+                        await handleSignOut();
+                      }}
+                    >
+                      <LogOut size={14} />
+                      Sign out
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </header>
