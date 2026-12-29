@@ -21,7 +21,7 @@ A clean, ad-free, LoseIt-inspired personal weight and calorie control Progressiv
   - **Record Weight** modal (also accessible from the top-left scale icon)
   - **Journey** milestone progress bar & expandable milestone timeline
   - **Plan** editor (Imperial/Metric units, Mifflin-St Jeor BMR/TDEE/BMI/Budget, weekly pace, custom budget override, exercise bonus toggle, daily nutrient limits/goals, macro presets, water goal)
-- **Shared Google Sign-In**: Uses the existing `shopping-list-c3ab2` Firebase Web App config so switching between `/finance`, `/shopping`, and `/weight` in the same browser shares your authenticated session.
+- **Shared Google Sign-In**: Uses the existing `shopping-list-c3ab2` Firebase Web App config so switching between `/finance`, `/shopping`, and `/weight` in the same browser shares your authenticated session. Renders a dedicated `Sign in with Google` gate when signed out and an account popover menu when signed in.
 
 ## Planned Next Phases
 
@@ -157,7 +157,10 @@ After running the stack (when `CreateBucket=true`), attach the new resources to 
 
 ## Context & Design Docs
 
-- [Muse Weight & Food Tracker Write API & Scoped Tokens](docs/muse-weight-api.md) — Proposed `museWeightApi` Cloud Function design for voice/chat food logging via Muse
+- [Calora System Architecture & Operations](docs/architecture.md) — End-to-end diagram, AWS S3/CloudFront CI/CD, auth gate, shared Firestore isolation, and deployment/ops matrix
+- [Muse Weight & Food Tracker Write API & Scoped Tokens](docs/muse-weight-api.md) — Deployed & live `museWeightApi` Cloud Function v2 design, contract, security specs, and `gcloud` runbook
+- [Calora → Apple Health Sync (iOS Shortcuts)](docs/apple-health-ios-shortcut.md) — Step-by-step recipe for the daily 8:00 AM Personal Automation syncing yesterday's calories to Apple Health
+- [Calora Roadmap & Design Decisions](docs/roadmap.md) — Shipped milestones, queued next phases, and architectural decisions
 
 ## Scripts
 
@@ -166,3 +169,4 @@ After running the stack (when `CreateBucket=true`), attach the new resources to 
 - `npm run typecheck` — Run `tsc --noEmit`
 - `npm run preview` — Preview the production `dist/` build locally with Vite
 - `npm run lint:rules` — Lint `firestore.rules` with `@firebase/eslint-plugin-security-rules`
+- `npm --prefix functions test` — Run the `museWeightApi` unit, contract, and summary-parity test suite (19 tests)
