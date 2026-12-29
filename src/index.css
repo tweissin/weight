@@ -263,10 +263,6 @@ a:focus-visible {
   transform: translateY(-1px);
 }
 
-.account-btn-signin .account-label {
-  display: inline;
-}
-
 .account-menu-wrap {
   position: relative;
 }
@@ -409,47 +405,77 @@ a:focus-visible {
   border: 1px solid #f6d0c0;
 }
 
-.banner-signin {
-  background: #fff7f2;
-  color: var(--text-primary);
-  border: 1px solid #f3cbb7;
+.auth-gate {
+  min-height: 100dvh;
+  background: var(--bg-page);
+  display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  justify-content: center;
+  padding:
+    calc(24px + env(safe-area-inset-top))
+    calc(18px + env(safe-area-inset-right))
+    calc(24px + env(safe-area-inset-bottom))
+    calc(18px + env(safe-area-inset-left));
 }
 
-.banner-signin-body {
+.auth-gate-card {
+  width: 100%;
+  max-width: 400px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 12px 36px rgba(28, 24, 20, 0.08);
+  padding: 36px 26px 30px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  align-items: center;
+  text-align: center;
+  gap: 14px;
 }
 
-.banner-signin-title {
+.auth-gate-logo {
+  width: 60px;
+  height: 60px;
+  border-radius: 16px;
+  box-shadow: 0 6px 18px rgba(232, 93, 42, 0.25);
+}
+
+.auth-gate-title {
+  margin: 2px 0 0;
+  font-size: 1.75rem;
   font-weight: 800;
-  font-size: 0.9rem;
-  color: #7c2d12;
+  letter-spacing: -0.03em;
+  color: var(--text-primary);
 }
 
-.banner-signin-sub {
-  font-size: 0.82rem;
+.auth-gate-subtitle {
+  margin: 0;
+  font-size: 0.94rem;
+  line-height: 1.45;
   color: var(--text-secondary);
 }
 
-.banner-signin-btn {
-  min-height: 40px;
-  white-space: nowrap;
-  flex-shrink: 0;
+.auth-gate-banners {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  text-align: left;
 }
 
-@media (max-width: 520px) {
-  .banner-signin {
-    flex-direction: column;
-    align-items: stretch;
-  }
+.auth-gate-btn {
+  width: 100%;
+  min-height: 48px;
+  font-size: 0.98rem;
+  font-weight: 700;
+  justify-content: center;
+  margin-top: 6px;
+}
 
-  .banner-signin-btn {
-    width: 100%;
-    justify-content: center;
-  }
+.auth-gate-note {
+  margin: 2px 0 0;
+  font-size: 0.78rem;
+  color: var(--text-muted);
 }
 
 .banner-content {
