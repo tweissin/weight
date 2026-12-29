@@ -1,0 +1,93 @@
+[
+  {
+    "name": "saved_profile_with_exercise_bonus_enabled",
+    "date": "2026-12-29",
+    "hasSavedProfile": true,
+    "profile": {
+      "ownerId": "uid-tom",
+      "displayName": "Tom",
+      "unitSystem": "imperial",
+      "sex": "male",
+      "age": 40,
+      "heightCm": 178,
+      "startWeightLbs": 205,
+      "startDate": "2026-08-21",
+      "currentWeightLbs": 198,
+      "goalWeightLbs": 180,
+      "activityLevel": "light",
+      "weeklyPaceLbs": -1.5,
+      "dailyCalorieBudget": 1800,
+      "customBudgetOverride": false,
+      "addExerciseBonus": true,
+      "proteinGoalG": 120,
+      "satFatLimitG": 15,
+      "sodiumLimitMg": 2200,
+      "fiberGoalG": 30,
+      "carbsPct": 40,
+      "fatPct": 30,
+      "proteinPct": 30,
+      "dailyWaterGoalOz": 80
+    },
+    "foodEntries": [
+      { "mealType": "breakfast", "calories": 320, "proteinG": 24.4, "carbsG": 30.2, "fatG": 10.6, "satFatG": 2.5, "sodiumMg": 410, "fiberG": 5.2 },
+      { "mealType": "lunch", "calories": 550, "proteinG": 42.1, "carbsG": 48.3, "fatG": 18.2, "satFatG": 4.1, "sodiumMg": 780, "fiberG": 7.8 },
+      { "mealType": "dinner", "calories": 640, "proteinG": 46.5, "carbsG": 52.0, "fatG": 20.1, "satFatG": 5.0, "sodiumMg": 690, "fiberG": 8.4 },
+      { "mealType": "snacks", "calories": 150, "proteinG": 10.0, "carbsG": 18.0, "fatG": 4.5, "satFatG": 1.2, "sodiumMg": 120, "fiberG": 3.1 }
+    ],
+    "exerciseEntries": [
+      { "caloriesBurned": 275 },
+      { "caloriesBurned": 125 }
+    ],
+    "dailyStatus": {
+      "isDoneLogging": true,
+      "waterOz": 48,
+      "waterGoalOz": 80
+    }
+  },
+  {
+    "name": "saved_profile_with_exercise_bonus_disabled_and_over_budget",
+    "date": "2026-12-28",
+    "hasSavedProfile": true,
+    "profile": {
+      "ownerId": "uid-tom",
+      "displayName": "Tom",
+      "unitSystem": "imperial",
+      "sex": "male",
+      "age": 40,
+      "heightCm": 178,
+      "startWeightLbs": 205,
+      "startDate": "2026-08-21",
+      "currentWeightLbs": 198,
+      "goalWeightLbs": 180,
+      "activityLevel": "sedentary",
+      "weeklyPaceLbs": -1,
+      "dailyCalorieBudget": 1600,
+      "customBudgetOverride": true,
+      "addExerciseBonus": false,
+      "proteinGoalG": 100,
+      "satFatLimitG": 10,
+      "sodiumLimitMg": 1800,
+      "fiberGoalG": 25,
+      "carbsPct": 35,
+      "fatPct": 30,
+      "proteinPct": 35,
+      "dailyWaterGoalOz": 64
+    },
+    "foodEntries": [
+      { "mealType": "dinner", "calories": 1850, "proteinG": 80.5, "carbsG": 190.2, "fatG": 75.3, "satFatG": 22.4, "sodiumMg": 2650, "fiberG": 9.5 }
+    ],
+    "exerciseEntries": [
+      { "caloriesBurned": 500 }
+    ],
+    "dailyStatus": null
+  },
+  {
+    "name": "missing_profile_uses_exact_defaults_and_low_satfat_floor",
+    "date": "2026-12-27",
+    "hasSavedProfile": false,
+    "profile": null,
+    "foodEntries": [],
+    "exerciseEntries": [],
+    "dailyStatus": null
+  }
+]

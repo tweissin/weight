@@ -17,7 +17,7 @@ rules_version = '2';
 //   - weight_food_entries/{entryId}: ownerId, date (YYYY-MM-DD), mealType, name (1..120, non-blank),
 //     brand (<=80), servingUnit (1..40, non-blank), servingAmount (0.05..1000), calories (int 0..10000),
 //     proteinG/carbsG/fatG (0..1000), satFatG/fiberG (0..500), sodiumMg (int 0..50000), isQuickAdd (bool),
-//     createdAt, updatedAt
+//     version (optional int 1..1000000000), source (optional immutable 'web' | 'muse'), createdAt, updatedAt
 //   - weight_exercise_entries/{entryId}: ownerId, date (YYYY-MM-DD), name (1..100, non-blank), category,
 //     durationMin (int 1..1440), caloriesBurned (int 0..10000), intensity, createdAt, updatedAt
 //   - weight_entries/{entryId} (ID: {uid}_{YYYY-MM-DD}): ownerId, date, weightLbs (50..1000), note (<=200),
@@ -27,14 +27,20 @@ rules_version = '2';
 //   - weight_custom_foods/{foodId}: ownerId, name (1..120, non-blank), brand (<=80), category,
 //     servingSize (0.05..5000), servingUnit (1..40, non-blank), calories (int 0..10000),
 //     proteinG/carbsG/fatG (0..1000), satFatG/fiberG (0..500), sodiumMg (int 0..50000), isFavorite (bool),
-//     createdAt, updatedAt
+//     version (optional int 1..1000000000), source (optional immutable 'web' | 'muse'), createdAt, updatedAt
+//   - weight_audit_log/{docId} (denied to browser clients; museWeightApi server-only)
+//   - weight_idempotency/{docId} (denied to browser clients; museWeightApi server-only)
+//   - weight_rate_limits/{docId} (denied to browser clients; museWeightApi server-only)
 //
 // Access Matrix:
 // - shopping_items: allowlisted verified email household members (preserved verbatim from Shopping List)
 // - weight_*: get/list/create/update/delete strictly restricted to allowlisted verified email AND
 //   ownerId == request.auth.uid (weight_profiles denies list and binds userId == request.auth.uid;
 //   weight_entries and weight_daily_status enforce deterministic {uid}_{YYYY-MM-DD} IDs including on
-//   non-existent getDoc() existence checks prior to create).
+//   non-existent getDoc() existence checks prior to create; weight_food_entries and weight_custom_foods
+//   enforce source == 'web' and version == 1 on browser create if supplied, immutable source on update,
+//   and non-regressing version on update).
+// - weight_audit_log, weight_idempotency, weight_rate_limits: denied to all browser clients.
 // - All other paths: denied by default.
 
 service cloud.firestore {
@@ -140,13 +146,19 @@ service cloud.firestore {
     }
 
     function isValidFoodEntry(data) {
-      let allowed = [
+      let required = [
         'ownerId', 'date', 'mealType', 'name', 'brand', 'servingUnit',
         'servingAmount', 'calories', 'proteinG', 'carbsG', 'fatG',
         'satFatG', 'sodiumMg', 'fiberG', 'isQuickAdd',
         'createdAt', 'updatedAt'
       ];
-      return hasRequiredFields(allowed)
+      let allowed = [
+        'ownerId', 'date', 'mealType', 'name', 'brand', 'servingUnit',
+        'servingAmount', 'calories', 'proteinG', 'carbsG', 'fatG',
+        'satFatG', 'sodiumMg', 'fiberG', 'isQuickAdd', 'version', 'source',
+        'createdAt', 'updatedAt'
+      ];
+      return hasRequiredFields(required)
         && hasOnlyAllowedFields(allowed)
         && isNonBlankString(data.ownerId, 128)
         && isValidDateStr(data.date)
@@ -163,6 +175,8 @@ service cloud.firestore {
         && isIntInRange(data.sodiumMg, 0, 50000)
         && isInRange(data.fiberG, 0, 500)
         && data.isQuickAdd is bool
+        && (!('version' in data) || isIntInRange(data.version, 1, 1000000000))
+        && (!('source' in data) || data.source in ['web', 'muse'])
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -214,12 +228,17 @@ service cloud.firestore {
     }
 
     function isValidCustomFood(data) {
-      let allowed = [
+      let required = [
         'ownerId', 'name', 'brand', 'category', 'servingSize', 'servingUnit',
         'calories', 'proteinG', 'carbsG', 'fatG', 'satFatG', 'sodiumMg',
         'fiberG', 'isFavorite', 'createdAt', 'updatedAt'
       ];
-      return hasRequiredFields(allowed)
+      let allowed = [
+        'ownerId', 'name', 'brand', 'category', 'servingSize', 'servingUnit',
+        'calories', 'proteinG', 'carbsG', 'fatG', 'satFatG', 'sodiumMg',
+        'fiberG', 'isFavorite', 'version', 'source', 'createdAt', 'updatedAt'
+      ];
+      return hasRequiredFields(required)
         && hasOnlyAllowedFields(allowed)
         && isNonBlankString(data.ownerId, 128)
         && isNonBlankString(data.name, 120)
@@ -235,6 +254,8 @@ service cloud.firestore {
         && isIntInRange(data.sodiumMg, 0, 50000)
         && isInRange(data.fiberG, 0, 500)
         && data.isFavorite is bool
+        && (!('version' in data) || isIntInRange(data.version, 1, 1000000000))
+        && (!('source' in data) || data.source in ['web', 'muse'])
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -297,12 +318,17 @@ service cloud.firestore {
       allow create: if isAuthenticated()
         && request.resource.data.ownerId == request.auth.uid
         && isValidFoodEntry(request.resource.data)
+        && (!('source' in request.resource.data) || request.resource.data.source == 'web')
+        && (!('version' in request.resource.data) || request.resource.data.version == 1)
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time;
       allow update: if isAuthenticated()
         && resource.data.ownerId == request.auth.uid
         && isValidFoodEntry(request.resource.data)
         && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+        && (('source' in resource.data && 'source' in request.resource.data && request.resource.data.source == resource.data.source)
+          || (!('source' in resource.data) && (!('source' in request.resource.data) || request.resource.data.source == 'web')))
+        && (!('version' in resource.data) || ('version' in request.resource.data && request.resource.data.version >= resource.data.version))
         && request.resource.data.updatedAt == request.time;
       allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
     }
@@ -365,14 +391,31 @@ service cloud.firestore {
       allow create: if isAuthenticated()
         && request.resource.data.ownerId == request.auth.uid
         && isValidCustomFood(request.resource.data)
+        && (!('source' in request.resource.data) || request.resource.data.source == 'web')
+        && (!('version' in request.resource.data) || request.resource.data.version == 1)
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time;
       allow update: if isAuthenticated()
         && resource.data.ownerId == request.auth.uid
         && isValidCustomFood(request.resource.data)
         && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+        && (('source' in resource.data && 'source' in request.resource.data && request.resource.data.source == resource.data.source)
+          || (!('source' in resource.data) && (!('source' in request.resource.data) || request.resource.data.source == 'web')))
+        && (!('version' in resource.data) || ('version' in request.resource.data && request.resource.data.version >= resource.data.version))
         && request.resource.data.updatedAt == request.time;
       allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /weight_audit_log/{docId} {
+      allow read, write: if false;
+    }
+
+    match /weight_idempotency/{docId} {
+      allow read, write: if false;
+    }
+
+    match /weight_rate_limits/{docId} {
+      allow read, write: if false;
     }
 
     // Default deny for everything else

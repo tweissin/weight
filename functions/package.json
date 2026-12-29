@@ -1,0 +1,17 @@
+{
+  "name": "muse-weight-api",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "main": "index.js",
+  "engines": {
+    "node": "22"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "@google-cloud/functions-framework": "^3.4.5",
+    "firebase-admin": "^13.2.0"
+  }
+}

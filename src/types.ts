@@ -17,6 +17,7 @@ export type FoodCategory =
 
 export type ActiveTab = 'dashboard' | 'log' | 'goals';
 export type GoalTimeframe = '1W' | '1M' | '3M' | '6M' | '1Y' | 'All' | 'Plan';
+export type EntrySource = 'web' | 'muse';
 
 export interface WeightProfileData {
   ownerId: string;
@@ -66,6 +67,8 @@ export interface FoodEntry {
   sodiumMg: number;
   fiberG: number;
   isQuickAdd: boolean;
+  version?: number;
+  source?: EntrySource;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -146,6 +149,8 @@ export interface CustomFood {
   sodiumMg: number;
   fiberG: number;
   isFavorite: boolean;
+  version?: number;
+  source?: EntrySource;
   createdAt?: unknown;
   updatedAt?: unknown;
 }

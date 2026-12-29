@@ -8,6 +8,7 @@ import {
   getDoc,
   onSnapshot,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -424,6 +425,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
           sodiumMg: Math.round(clampNumber(input.sodiumMg, 0, 50000)),
           fiberG: roundNutrient(clampNumber(input.fiberG, 0, 500), 1),
           isQuickAdd: Boolean(input.isQuickAdd),
+          version: 1,
+          source: 'web',
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -460,7 +463,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (updates.sodiumMg !== undefined) payload.sodiumMg = Math.round(clampNumber(updates.sodiumMg, 0, 50000));
         if (updates.fiberG !== undefined) payload.fiberG = roundNutrient(clampNumber(updates.fiberG, 0, 500), 1);
         if (updates.isQuickAdd !== undefined) payload.isQuickAdd = Boolean(updates.isQuickAdd);
-        await updateDoc(doc(db, 'weight_food_entries', id), payload);
+        const ref = doc(db, 'weight_food_entries', id);
+        await runTransaction(db, async (tx) => {
+          const snap = await tx.get(ref);
+          if (!snap.exists()) {
+            throw new Error('Food entry no longer exists.');
+          }
+          const existing = snap.data();
+          const curVer =
+            typeof existing.version === 'number' && Number.isInteger(existing.version) && existing.version >= 1
+              ? existing.version
+              : 1;
+          tx.update(ref, {
+            ...payload,
+            version: curVer + 1,
+          });
+        });
         setErrorBanner(null);
         return true;
       } catch (err) {
@@ -761,6 +779,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
           sodiumMg: Math.round(clampNumber(input.sodiumMg, 0, 50000)),
           fiberG: roundNutrient(clampNumber(input.fiberG, 0, 500), 1),
           isFavorite: Boolean(input.isFavorite),
+          version: 1,
+          source: 'web',
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -794,7 +814,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (updates.sodiumMg !== undefined) payload.sodiumMg = Math.round(clampNumber(updates.sodiumMg, 0, 50000));
         if (updates.fiberG !== undefined) payload.fiberG = roundNutrient(clampNumber(updates.fiberG, 0, 500), 1);
         if (updates.isFavorite !== undefined) payload.isFavorite = Boolean(updates.isFavorite);
-        await updateDoc(doc(db, 'weight_custom_foods', id), payload);
+        const ref = doc(db, 'weight_custom_foods', id);
+        await runTransaction(db, async (tx) => {
+          const snap = await tx.get(ref);
+          if (!snap.exists()) {
+            throw new Error('Custom food no longer exists.');
+          }
+          const existing = snap.data();
+          const curVer =
+            typeof existing.version === 'number' && Number.isInteger(existing.version) && existing.version >= 1
+              ? existing.version
+              : 1;
+          tx.update(ref, {
+            ...payload,
+            version: curVer + 1,
+          });
+        });
         setErrorBanner(null);
         return true;
       } catch (err) {
