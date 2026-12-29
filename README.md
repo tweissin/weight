@@ -155,6 +155,10 @@ After running the stack (when `CreateBucket=true`), attach the new resources to 
 > All Calora collections are namespaced `weight_*` (`weight_profiles`, `weight_food_entries`, `weight_exercise_entries`, `weight_entries`, `weight_daily_status`, `weight_custom_foods`) and restricted strictly to `ownerId == request.auth.uid` within the verified household email allowlist.
 > `firestore.rules` in this repo preserves all existing `shopping_*` rules verbatim. **Always review changes carefully before releasing `firestore.rules` so Shopping List is never affected.**
 
+## Context & Design Docs
+
+- [Muse Weight & Food Tracker Write API & Scoped Tokens](docs/muse-weight-api.md) — Proposed `museWeightApi` Cloud Function design for voice/chat food logging via Muse
+
 ## Scripts
 
 - `npm run dev` — Start Vite dev server at `/weight/`
