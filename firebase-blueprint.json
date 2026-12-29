@@ -1,0 +1,177 @@
+{
+  "entities": {
+    "WeightProfile": {
+      "title": "Weight Profile",
+      "description": "Per-user calorie budget, body stats, pace, and nutrient targets for Calora.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "description": "Firebase Auth UID matching document ID.", "maxLength": 128 },
+        "displayName": { "type": "string", "description": "User display name.", "maxLength": 80 },
+        "unitSystem": { "type": "string", "enum": ["imperial", "metric"], "description": "Display unit preference." },
+        "sex": { "type": "string", "enum": ["female", "male", "other"], "description": "Sex for BMR calculation." },
+        "age": { "type": "number", "description": "Age in years (13-120)." },
+        "heightCm": { "type": "number", "description": "Height in centimeters (90-260)." },
+        "startWeightLbs": { "type": "number", "description": "Starting weight in pounds (50-1000)." },
+        "startDate": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", "description": "Starting date YYYY-MM-DD." },
+        "currentWeightLbs": { "type": "number", "description": "Current weight in pounds (50-1000)." },
+        "goalWeightLbs": { "type": "number", "description": "Goal weight in pounds (50-1000)." },
+        "activityLevel": { "type": "string", "enum": ["sedentary", "light", "moderate", "active", "very_active"] },
+        "weeklyPaceLbs": { "type": "number", "description": "Weekly weight change goal in lbs (-2.0 to 2.0)." },
+        "dailyCalorieBudget": { "type": "number", "description": "Daily calorie target (1000-8000)." },
+        "customBudgetOverride": { "type": "boolean", "description": "Whether user manually set budget." },
+        "addExerciseBonus": { "type": "boolean", "description": "Add burned exercise calories to daily budget." },
+        "proteinGoalG": { "type": "number", "description": "Daily protein target in grams (20-400)." },
+        "satFatLimitG": { "type": "number", "description": "Daily saturated fat limit in grams (5-100)." },
+        "sodiumLimitMg": { "type": "number", "description": "Daily sodium limit in mg (500-6000)." },
+        "fiberGoalG": { "type": "number", "description": "Daily fiber target in grams (5-120)." },
+        "carbsPct": { "type": "number", "description": "Target carbs % (5-80)." },
+        "fatPct": { "type": "number", "description": "Target fat % (5-80)." },
+        "proteinPct": { "type": "number", "description": "Target protein % (5-80)." },
+        "dailyWaterGoalOz": { "type": "number", "description": "Daily water goal in fl oz (8-300)." },
+        "createdAt": { "type": "string", "format": "firestore-timestamp", "description": "Firestore server timestamp when created." },
+        "updatedAt": { "type": "string", "format": "firestore-timestamp", "description": "Firestore server timestamp when last updated." }
+      },
+      "required": [
+        "ownerId", "displayName", "unitSystem", "sex", "age", "heightCm",
+        "startWeightLbs", "startDate", "currentWeightLbs", "goalWeightLbs",
+        "activityLevel", "weeklyPaceLbs", "dailyCalorieBudget",
+        "customBudgetOverride", "addExerciseBonus",
+        "proteinGoalG", "satFatLimitG", "sodiumLimitMg", "fiberGoalG",
+        "carbsPct", "fatPct", "proteinPct", "dailyWaterGoalOz",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "WeightFoodEntry": {
+      "title": "Weight Food Entry",
+      "description": "Single logged food or quick-add entry on a given calendar day.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "mealType": { "type": "string", "enum": ["breakfast", "lunch", "dinner", "snacks"] },
+        "name": { "type": "string", "maxLength": 120 },
+        "brand": { "type": "string", "maxLength": 80 },
+        "servingUnit": { "type": "string", "maxLength": 40 },
+        "servingAmount": { "type": "number" },
+        "calories": { "type": "number" },
+        "proteinG": { "type": "number" },
+        "carbsG": { "type": "number" },
+        "fatG": { "type": "number" },
+        "satFatG": { "type": "number" },
+        "sodiumMg": { "type": "number" },
+        "fiberG": { "type": "number" },
+        "isQuickAdd": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "firestore-timestamp", "description": "Firestore server timestamp." },
+        "updatedAt": { "type": "string", "format": "firestore-timestamp", "description": "Firestore server timestamp." }
+      },
+      "required": [
+        "ownerId", "date", "mealType", "name", "brand", "servingUnit",
+        "servingAmount", "calories", "proteinG", "carbsG", "fatG",
+        "satFatG", "sodiumMg", "fiberG", "isQuickAdd", "createdAt", "updatedAt"
+      ]
+    },
+    "WeightExerciseEntry": {
+      "title": "Weight Exercise Entry",
+      "description": "Logged exercise activity on a given calendar day.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "name": { "type": "string", "maxLength": 100 },
+        "category": { "type": "string", "enum": ["cardio", "strength", "flexibility", "sports", "other"] },
+        "durationMin": { "type": "number" },
+        "caloriesBurned": { "type": "number" },
+        "intensity": { "type": "string", "enum": ["light", "moderate", "vigorous"] },
+        "createdAt": { "type": "string", "format": "firestore-timestamp", "description": "Firestore server timestamp." },
+        "updatedAt": { "type": "string", "format": "firestore-timestamp", "description": "Firestore server timestamp." }
+      },
+      "required": [
+        "ownerId", "date", "name", "category", "durationMin",
+        "caloriesBurned", "intensity", "createdAt", "updatedAt"
+      ]
+    },
+    "WeightLogEntry": {
+      "title": "Weight Log Entry",
+      "description": "Daily body weight measurement with deterministic ID {uid}_{YYYY-MM-DD}.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "weightLbs": { "type": "number" },
+        "note": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "firestore-timestamp", "description": "Firestore server timestamp." },
+        "updatedAt": { "type": "string", "format": "firestore-timestamp", "description": "Firestore server timestamp." }
+      },
+      "required": ["ownerId", "date", "weightLbs", "note", "createdAt", "updatedAt"]
+    },
+    "WeightDailyStatus": {
+      "title": "Weight Daily Status",
+      "description": "Daily Done Logging toggle and water intake with deterministic ID {uid}_{YYYY-MM-DD}.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "isDoneLogging": { "type": "boolean" },
+        "waterOz": { "type": "number" },
+        "waterGoalOz": { "type": "number" },
+        "createdAt": { "type": "string", "format": "firestore-timestamp", "description": "Firestore server timestamp." },
+        "updatedAt": { "type": "string", "format": "firestore-timestamp", "description": "Firestore server timestamp." }
+      },
+      "required": ["ownerId", "date", "isDoneLogging", "waterOz", "waterGoalOz", "createdAt", "updatedAt"]
+    },
+    "WeightCustomFood": {
+      "title": "Weight Custom Food",
+      "description": "User-created reusable food with full nutrition facts and favorite flag.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "brand": { "type": "string", "maxLength": 80 },
+        "category": { "type": "string", "enum": ["breakfast", "protein", "grains", "produce", "dairy", "snacks", "beverages", "meals", "other"] },
+        "servingSize": { "type": "number" },
+        "servingUnit": { "type": "string", "maxLength": 40 },
+        "calories": { "type": "number" },
+        "proteinG": { "type": "number" },
+        "carbsG": { "type": "number" },
+        "fatG": { "type": "number" },
+        "satFatG": { "type": "number" },
+        "sodiumMg": { "type": "number" },
+        "fiberG": { "type": "number" },
+        "isFavorite": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "firestore-timestamp", "description": "Firestore server timestamp." },
+        "updatedAt": { "type": "string", "format": "firestore-timestamp", "description": "Firestore server timestamp." }
+      },
+      "required": [
+        "ownerId", "name", "brand", "category", "servingSize", "servingUnit",
+        "calories", "proteinG", "carbsG", "fatG", "satFatG", "sodiumMg",
+        "fiberG", "isFavorite", "createdAt", "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/weight_profiles/{userId}": {
+      "schema": "WeightProfile",
+      "description": "Private user profile and calorie/nutrient goals."
+    },
+    "/weight_food_entries/{entryId}": {
+      "schema": "WeightFoodEntry",
+      "description": "Private logged food entries per user."
+    },
+    "/weight_exercise_entries/{entryId}": {
+      "schema": "WeightExerciseEntry",
+      "description": "Private logged exercise entries per user."
+    },
+    "/weight_entries/{entryId}": {
+      "schema": "WeightLogEntry",
+      "description": "Private daily weigh-ins per user ({uid}_{YYYY-MM-DD})."
+    },
+    "/weight_daily_status/{statusId}": {
+      "schema": "WeightDailyStatus",
+      "description": "Private daily logging completion and water tracker ({uid}_{YYYY-MM-DD})."
+    },
+    "/weight_custom_foods/{foodId}": {
+      "schema": "WeightCustomFood",
+      "description": "Private custom foods and favorites per user."
+    }
+  }
+}

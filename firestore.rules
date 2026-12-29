@@ -1,0 +1,383 @@
+rules_version = '2';
+
+// Assumed Data Model (shared (default) database on shopping-list-c3ab2):
+// - Existing sibling app (Shopping List PWA) — PRESERVED VERBATIM:
+//   - shopping_items/{itemId}
+//   - shopping_audit_log/{docId} (denied)
+//   - shopping_idempotency/{docId} (denied)
+//   - shopping_rate_limits/{docId} (denied)
+// - New app (Calora Weight & Calorie Tracker PWA) — namespaced weight_*:
+//   - weight_profiles/{userId}: ownerId (== userId), displayName (1..80, non-blank), unitSystem, sex,
+//     age (int 13..120), heightCm (90..260), startWeightLbs (50..1000), startDate (YYYY-MM-DD),
+//     currentWeightLbs (50..1000), goalWeightLbs (50..1000), activityLevel, weeklyPaceLbs (-2..2),
+//     dailyCalorieBudget (int 1000..8000), customBudgetOverride (bool), addExerciseBonus (bool),
+//     proteinGoalG (int 20..400), satFatLimitG (int 5..100), sodiumLimitMg (int 500..6000),
+//     fiberGoalG (int 5..120), carbsPct/fatPct/proteinPct (int 5..80, sum == 100),
+//     dailyWaterGoalOz (int 8..300), createdAt (timestamp), updatedAt (timestamp)
+//   - weight_food_entries/{entryId}: ownerId, date (YYYY-MM-DD), mealType, name (1..120, non-blank),
+//     brand (<=80), servingUnit (1..40, non-blank), servingAmount (0.05..1000), calories (int 0..10000),
+//     proteinG/carbsG/fatG (0..1000), satFatG/fiberG (0..500), sodiumMg (int 0..50000), isQuickAdd (bool),
+//     createdAt, updatedAt
+//   - weight_exercise_entries/{entryId}: ownerId, date (YYYY-MM-DD), name (1..100, non-blank), category,
+//     durationMin (int 1..1440), caloriesBurned (int 0..10000), intensity, createdAt, updatedAt
+//   - weight_entries/{entryId} (ID: {uid}_{YYYY-MM-DD}): ownerId, date, weightLbs (50..1000), note (<=200),
+//     createdAt, updatedAt
+//   - weight_daily_status/{statusId} (ID: {uid}_{YYYY-MM-DD}): ownerId, date, isDoneLogging (bool),
+//     waterOz (int 0..500), waterGoalOz (int 8..300), createdAt, updatedAt
+//   - weight_custom_foods/{foodId}: ownerId, name (1..120, non-blank), brand (<=80), category,
+//     servingSize (0.05..5000), servingUnit (1..40, non-blank), calories (int 0..10000),
+//     proteinG/carbsG/fatG (0..1000), satFatG/fiberG (0..500), sodiumMg (int 0..50000), isFavorite (bool),
+//     createdAt, updatedAt
+//
+// Access Matrix:
+// - shopping_items: allowlisted verified email household members (preserved verbatim from Shopping List)
+// - weight_*: get/list/create/update/delete strictly restricted to allowlisted verified email AND
+//   ownerId == request.auth.uid (weight_profiles denies list and binds userId == request.auth.uid;
+//   weight_entries and weight_daily_status enforce deterministic {uid}_{YYYY-MM-DD} IDs including on
+//   non-existent getDoc() existence checks prior to create).
+// - All other paths: denied by default.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAuthenticated() {
+      return request.auth != null
+        && request.auth.token.get('email_verified', false) == true
+        && request.auth.token.get('email', '') in [
+          'tweissin@gmail.com',
+          'kathy.curry333@gmail.com'
+        ];
+    }
+
+    function isString(val) { return val is string; }
+    function isBool(val) { return val is bool; }
+    function isNumber(val) { return val is number; }
+    function isMap(val) { return val is map; }
+
+    function isWeightOwner(ownerId) {
+      return isAuthenticated() && request.auth.uid == ownerId;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidDateStr(val) {
+      return val is string
+        && val.size() == 10
+        && val.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
+    }
+
+    function isOwnDatedDocId(docId) {
+      let uidLen = request.auth.uid.size();
+      return docId.size() == uidLen + 11
+        && docId[0:uidLen + 1] == request.auth.uid + '_'
+        && isValidDateStr(docId[uidLen + 1:uidLen + 11]);
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isNonBlankString(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen && val.trim().size() >= 1;
+    }
+
+    function isInRange(val, minVal, maxVal) {
+      return val is number && val >= minVal && val <= maxVal;
+    }
+
+    function isIntInRange(val, minVal, maxVal) {
+      return val is int && val >= minVal && val <= maxVal;
+    }
+
+    function isValidWeightProfile(data) {
+      let allowed = [
+        'ownerId', 'displayName', 'unitSystem', 'sex', 'age', 'heightCm',
+        'startWeightLbs', 'startDate', 'currentWeightLbs', 'goalWeightLbs',
+        'activityLevel', 'weeklyPaceLbs', 'dailyCalorieBudget',
+        'customBudgetOverride', 'addExerciseBonus',
+        'proteinGoalG', 'satFatLimitG', 'sodiumLimitMg', 'fiberGoalG',
+        'carbsPct', 'fatPct', 'proteinPct', 'dailyWaterGoalOz',
+        'createdAt', 'updatedAt'
+      ];
+      return hasRequiredFields(allowed)
+        && hasOnlyAllowedFields(allowed)
+        && isNonBlankString(data.ownerId, 128)
+        && isNonBlankString(data.displayName, 80)
+        && data.unitSystem in ['imperial', 'metric']
+        && data.sex in ['female', 'male', 'other']
+        && isIntInRange(data.age, 13, 120)
+        && isInRange(data.heightCm, 90, 260)
+        && isInRange(data.startWeightLbs, 50, 1000)
+        && isValidDateStr(data.startDate)
+        && isInRange(data.currentWeightLbs, 50, 1000)
+        && isInRange(data.goalWeightLbs, 50, 1000)
+        && data.activityLevel in ['sedentary', 'light', 'moderate', 'active', 'very_active']
+        && isInRange(data.weeklyPaceLbs, -2, 2)
+        && isIntInRange(data.dailyCalorieBudget, 1000, 8000)
+        && data.customBudgetOverride is bool
+        && data.addExerciseBonus is bool
+        && isIntInRange(data.proteinGoalG, 20, 400)
+        && isIntInRange(data.satFatLimitG, 5, 100)
+        && isIntInRange(data.sodiumLimitMg, 500, 6000)
+        && isIntInRange(data.fiberGoalG, 5, 120)
+        && isIntInRange(data.carbsPct, 5, 80)
+        && isIntInRange(data.fatPct, 5, 80)
+        && isIntInRange(data.proteinPct, 5, 80)
+        && data.carbsPct + data.fatPct + data.proteinPct == 100
+        && isIntInRange(data.dailyWaterGoalOz, 8, 300)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFoodEntry(data) {
+      let allowed = [
+        'ownerId', 'date', 'mealType', 'name', 'brand', 'servingUnit',
+        'servingAmount', 'calories', 'proteinG', 'carbsG', 'fatG',
+        'satFatG', 'sodiumMg', 'fiberG', 'isQuickAdd',
+        'createdAt', 'updatedAt'
+      ];
+      return hasRequiredFields(allowed)
+        && hasOnlyAllowedFields(allowed)
+        && isNonBlankString(data.ownerId, 128)
+        && isValidDateStr(data.date)
+        && data.mealType in ['breakfast', 'lunch', 'dinner', 'snacks']
+        && isNonBlankString(data.name, 120)
+        && isBoundedString(data.brand, 0, 80)
+        && isNonBlankString(data.servingUnit, 40)
+        && isInRange(data.servingAmount, 0.05, 1000)
+        && isIntInRange(data.calories, 0, 10000)
+        && isInRange(data.proteinG, 0, 1000)
+        && isInRange(data.carbsG, 0, 1000)
+        && isInRange(data.fatG, 0, 1000)
+        && isInRange(data.satFatG, 0, 500)
+        && isIntInRange(data.sodiumMg, 0, 50000)
+        && isInRange(data.fiberG, 0, 500)
+        && data.isQuickAdd is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidExerciseEntry(data) {
+      let allowed = [
+        'ownerId', 'date', 'name', 'category', 'durationMin',
+        'caloriesBurned', 'intensity', 'createdAt', 'updatedAt'
+      ];
+      return hasRequiredFields(allowed)
+        && hasOnlyAllowedFields(allowed)
+        && isNonBlankString(data.ownerId, 128)
+        && isValidDateStr(data.date)
+        && isNonBlankString(data.name, 100)
+        && data.category in ['cardio', 'strength', 'flexibility', 'sports', 'other']
+        && isIntInRange(data.durationMin, 1, 1440)
+        && isIntInRange(data.caloriesBurned, 0, 10000)
+        && data.intensity in ['light', 'moderate', 'vigorous']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWeightLogEntry(data) {
+      let allowed = ['ownerId', 'date', 'weightLbs', 'note', 'createdAt', 'updatedAt'];
+      return hasRequiredFields(allowed)
+        && hasOnlyAllowedFields(allowed)
+        && isNonBlankString(data.ownerId, 128)
+        && isValidDateStr(data.date)
+        && isInRange(data.weightLbs, 50, 1000)
+        && isBoundedString(data.note, 0, 200)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDailyStatus(data) {
+      let allowed = [
+        'ownerId', 'date', 'isDoneLogging', 'waterOz', 'waterGoalOz',
+        'createdAt', 'updatedAt'
+      ];
+      return hasRequiredFields(allowed)
+        && hasOnlyAllowedFields(allowed)
+        && isNonBlankString(data.ownerId, 128)
+        && isValidDateStr(data.date)
+        && data.isDoneLogging is bool
+        && isIntInRange(data.waterOz, 0, 500)
+        && isIntInRange(data.waterGoalOz, 8, 300)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomFood(data) {
+      let allowed = [
+        'ownerId', 'name', 'brand', 'category', 'servingSize', 'servingUnit',
+        'calories', 'proteinG', 'carbsG', 'fatG', 'satFatG', 'sodiumMg',
+        'fiberG', 'isFavorite', 'createdAt', 'updatedAt'
+      ];
+      return hasRequiredFields(allowed)
+        && hasOnlyAllowedFields(allowed)
+        && isNonBlankString(data.ownerId, 128)
+        && isNonBlankString(data.name, 120)
+        && isBoundedString(data.brand, 0, 80)
+        && data.category in ['breakfast', 'protein', 'grains', 'produce', 'dairy', 'snacks', 'beverages', 'meals', 'other']
+        && isInRange(data.servingSize, 0.05, 5000)
+        && isNonBlankString(data.servingUnit, 40)
+        && isIntInRange(data.calories, 0, 10000)
+        && isInRange(data.proteinG, 0, 1000)
+        && isInRange(data.carbsG, 0, 1000)
+        && isInRange(data.fatG, 0, 1000)
+        && isInRange(data.satFatG, 0, 500)
+        && isIntInRange(data.sodiumMg, 0, 50000)
+        && isInRange(data.fiberG, 0, 500)
+        && data.isFavorite is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Existing Shopping List PWA rules (preserved verbatim) ---
+    match /shopping_items/{itemId} {
+      allow read, delete: if isAuthenticated();
+
+      allow create, update: if isAuthenticated()
+        // Type and Size Checks
+        && isString(request.resource.data.get('title', ''))
+        && request.resource.data.get('title', '').size() <= 200
+        && isBool(request.resource.data.get('isCompleted', false))
+        && isNumber(request.resource.data.get('sortOrder', 0))
+
+        && (request.resource.data.get('completedAt', null) == null || isString(request.resource.data.get('completedAt', null)))
+        && (request.resource.data.get('addedBy', null) == null || isString(request.resource.data.get('addedBy', null)))
+        && (request.resource.data.get('boughtBy', null) == null || isString(request.resource.data.get('boughtBy', null)))
+        && (request.resource.data.get('createdAt', null) == null || isString(request.resource.data.get('createdAt', null)))
+
+        && isMap(request.resource.data.get('metadata', {}))
+        && isString(request.resource.data.get('metadata', {}).get('store', ''))
+        && isString(request.resource.data.get('metadata', {}).get('expectedPrice', ''))
+        && isString(request.resource.data.get('metadata', {}).get('brand', ''))
+        && isString(request.resource.data.get('metadata', {}).get('notes', ''))
+        && isString(request.resource.data.get('metadata', {}).get('units', ''))
+        && isString(request.resource.data.get('metadata', {}).get('department', ''))
+        && isBool(request.resource.data.get('metadata', {}).get('coupon', false));
+    }
+
+    match /shopping_audit_log/{docId} {
+      allow read, write: if false;
+    }
+
+    match /shopping_idempotency/{docId} {
+      allow read, write: if false;
+    }
+
+    match /shopping_rate_limits/{docId} {
+      allow read, write: if false;
+    }
+
+    // --- Calora Weight & Calorie Tracker rules (strictly per-user + allowlisted) ---
+    match /weight_profiles/{userId} {
+      allow get, delete: if isWeightOwner(userId);
+      allow list: if false;
+      allow create: if isWeightOwner(userId)
+        && request.resource.data.ownerId == userId
+        && isValidWeightProfile(request.resource.data)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isWeightOwner(userId)
+        && isValidWeightProfile(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+        && request.resource.data.updatedAt == request.time;
+    }
+
+    match /weight_food_entries/{entryId} {
+      allow get, list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidFoodEntry(request.resource.data)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && isValidFoodEntry(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /weight_exercise_entries/{entryId} {
+      allow get, list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidExerciseEntry(request.resource.data)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && isValidExerciseEntry(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /weight_entries/{entryId} {
+      allow get: if isAuthenticated()
+        && ((resource != null && resource.data.ownerId == request.auth.uid)
+          || (resource == null && isOwnDatedDocId(entryId)));
+      allow list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidWeightLogEntry(request.resource.data)
+        && entryId == request.auth.uid + '_' + request.resource.data.date
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && isValidWeightLogEntry(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'date', 'createdAt'])
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /weight_daily_status/{statusId} {
+      allow get: if isAuthenticated()
+        && ((resource != null && resource.data.ownerId == request.auth.uid)
+          || (resource == null && isOwnDatedDocId(statusId)));
+      allow list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidDailyStatus(request.resource.data)
+        && statusId == request.auth.uid + '_' + request.resource.data.date
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && isValidDailyStatus(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'date', 'createdAt'])
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /weight_custom_foods/{foodId} {
+      allow get, list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidCustomFood(request.resource.data)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && isValidCustomFood(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    // Default deny for everything else
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

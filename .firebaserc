@@ -1,0 +1,6 @@
+{
+  "projects": {
+    "default": "shopping-list-c3ab2",
+    "production": "shopping-list-c3ab2"
+  }
+}
