@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, Save, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertCircle, ArrowDown, ArrowUp, ChevronDown, ChevronUp, Save, Trash2 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import type { ActivityLevel, GoalTimeframe, Sex, UnitSystem } from '../types';
 import {
@@ -38,10 +38,11 @@ export function GoalsView({
   onOpenRecordWeight,
   onToast,
 }: GoalsViewProps) {
-  const { profile, weightEntries, saveProfile, deleteWeightEntry } = useApp();
+  const { profile, hasSavedProfile, weightEntries, saveProfile, deleteWeightEntry } = useApp();
   const [timeframe, setTimeframe] = useState<GoalTimeframe>(initialTimeframe);
   const [showTimeline, setShowTimeline] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
+  const autoExpandedHistoryRef = useRef(false);
 
   // Plan editor state
   const [displayName, setDisplayName] = useState(profile.displayName);
@@ -72,6 +73,13 @@ export function GoalsView({
   }, [initialTimeframe]);
 
   useEffect(() => {
+    if (!autoExpandedHistoryRef.current && weightEntries.length > 0) {
+      autoExpandedHistoryRef.current = true;
+      setShowHistory(true);
+    }
+  }, [weightEntries.length]);
+
+  useEffect(() => {
     setDisplayName(profile.displayName);
     setUnitSystem(profile.unitSystem);
     setSex(profile.sex);
@@ -95,11 +103,10 @@ export function GoalsView({
     setDailyWaterGoalOz(profile.dailyWaterGoalOz);
   }, [profile]);
 
-  const latestWeight =
-    weightEntries.length > 0
-      ? weightEntries[weightEntries.length - 1].weightLbs
-      : profile.currentWeightLbs;
-  const firstEntry = weightEntries.length > 0 ? weightEntries[0] : null;
+  const hasWeightEntries = weightEntries.length > 0;
+  const lastEntry = hasWeightEntries ? weightEntries[weightEntries.length - 1] : null;
+  const firstEntry = hasWeightEntries ? weightEntries[0] : null;
+  const latestWeight = lastEntry ? lastEntry.weightLbs : profile.currentWeightLbs;
   const refStartWeight = firstEntry ? firstEntry.weightLbs : profile.startWeightLbs;
   const refStartDate = firstEntry ? firstEntry.date : profile.startDate;
   const totalDelta = latestWeight - refStartWeight;
@@ -110,8 +117,11 @@ export function GoalsView({
   );
 
   const milestones = useMemo(
-    () => calculateMilestones(refStartWeight, latestWeight, profile.goalWeightLbs),
-    [latestWeight, profile.goalWeightLbs, refStartWeight],
+    () =>
+      hasWeightEntries
+        ? calculateMilestones(refStartWeight, latestWeight, profile.goalWeightLbs)
+        : calculateMilestones(profile.startWeightLbs, profile.startWeightLbs, profile.goalWeightLbs),
+    [hasWeightEntries, latestWeight, profile.goalWeightLbs, profile.startWeightLbs, refStartWeight],
   );
 
   // Plan preview metrics
@@ -165,7 +175,7 @@ export function GoalsView({
       age,
       heightCm,
       startWeightLbs,
-      startDate: refStartDate,
+      startDate: firstEntry ? firstEntry.date : hasSavedProfile ? profile.startDate : getTodayStr(),
       currentWeightLbs,
       goalWeightLbs,
       activityLevel,
@@ -210,6 +220,25 @@ export function GoalsView({
           </button>
         ))}
       </div>
+
+      {!hasSavedProfile && timeframe !== 'Plan' && (
+        <div className="banner banner-info" role="status" id="unsaved-plan-banner">
+          <div className="banner-content" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <AlertCircle size={18} style={{ flexShrink: 0 }} />
+            <div>
+              Using starter calorie &amp; nutrient targets — set your own goals in Plan.
+            </div>
+          </div>
+          <button
+            type="button"
+            className="text-action-btn"
+            style={{ whiteSpace: 'nowrap' }}
+            onClick={() => setTimeframe('Plan')}
+          >
+            Set Up Plan
+          </button>
+        </div>
+      )}
 
       {timeframe === 'Plan' ? (
         <form className="card form-grid" onSubmit={handleSavePlan} aria-label="Goal plan editor">
@@ -465,15 +494,26 @@ export function GoalsView({
             <div className="card-header" style={{ alignItems: 'flex-start' }}>
               <h3 className="card-title">Weight</h3>
               <div style={{ textAlign: 'right' }}>
-                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontWeight: 800 }} className="tabular">
-                  {totalDelta <= 0 ? (
-                    <ArrowDown size={15} color="var(--under)" />
-                  ) : (
-                    <ArrowUp size={15} color="var(--accent)" />
-                  )}
-                  {formatWeight(Math.abs(totalDelta), profile.unitSystem)}
-                </div>
-                <div className="helper-note">since {formatNumericDate(refStartDate)}</div>
+                {weightEntries.length >= 2 ? (
+                  <>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontWeight: 800 }} className="tabular">
+                      {totalDelta <= 0 ? (
+                        <ArrowDown size={15} color="var(--under)" />
+                      ) : (
+                        <ArrowUp size={15} color="var(--accent)" />
+                      )}
+                      {formatWeight(Math.abs(totalDelta), profile.unitSystem)}
+                    </div>
+                    <div className="helper-note">since {formatNumericDate(refStartDate)}</div>
+                  </>
+                ) : weightEntries.length === 1 && firstEntry ? (
+                  <>
+                    <div className="helper-note" style={{ fontWeight: 700 }}>Starting weigh-in</div>
+                    <div className="helper-note">{formatNumericDate(firstEntry.date)}</div>
+                  </>
+                ) : (
+                  <div className="helper-note">No weigh-ins yet</div>
+                )}
               </div>
             </div>
 
@@ -491,12 +531,29 @@ export function GoalsView({
             <div className="weight-footer-row">
               <div>
                 <div className="helper-note" style={{ fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                  Today
+                  {hasWeightEntries && lastEntry
+                    ? lastEntry.date === getTodayStr()
+                      ? 'Today'
+                      : `Latest · ${formatShortDate(lastEntry.date)}`
+                    : 'Latest Weight'}
                 </div>
-                <div className="tabular">
-                  <span className="big-metric">{formatWeightValue(latestWeight, profile.unitSystem)}</span>
-                  <span className="big-metric-unit">{profile.unitSystem === 'metric' ? 'kg' : 'lbs'}</span>
-                </div>
+                {hasWeightEntries ? (
+                  <div className="tabular">
+                    <span className="big-metric">{formatWeightValue(latestWeight, profile.unitSystem)}</span>
+                    <span className="big-metric-unit">{profile.unitSystem === 'metric' ? 'kg' : 'lbs'}</span>
+                  </div>
+                ) : (
+                  <>
+                    <div className="tabular">
+                      <span className="big-metric" style={{ color: 'var(--text-muted)' }}>—</span>
+                    </div>
+                    {hasSavedProfile && (
+                      <div className="helper-note">
+                        Plan: {formatWeight(profile.currentWeightLbs, profile.unitSystem)}
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
               <button
                 type="button"
@@ -513,16 +570,24 @@ export function GoalsView({
             <div className="card-header" style={{ marginBottom: 4 }}>
               <h3 className="card-title">Journey</h3>
               <span className="helper-note tabular" style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
-                {projection.daysToGoal !== null
-                  ? `${projection.daysToGoal} days to goal`
-                  : 'Maintain / adjust pace'}
+                {!hasWeightEntries
+                  ? 'Log weigh-ins to track'
+                  : projection.daysToGoal !== null
+                    ? `${projection.daysToGoal} days to goal`
+                    : 'Maintain / adjust pace'}
               </span>
             </div>
             <div style={{ fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
-              <strong className="tabular" style={{ color: 'var(--text-primary)' }}>
-                {formatWeight(remainingToMilestone, profile.unitSystem)}
-              </strong>{' '}
-              to go until your next milestone.{' '}
+              {hasWeightEntries ? (
+                <>
+                  <strong className="tabular" style={{ color: 'var(--text-primary)' }}>
+                    {formatWeight(remainingToMilestone, profile.unitSystem)}
+                  </strong>{' '}
+                  to go until your next milestone.{' '}
+                </>
+              ) : (
+                <>Record weigh-ins to track your progress and unlock milestones.{' '}</>
+              )}
               <button
                 type="button"
                 className="text-action-btn"
@@ -535,29 +600,31 @@ export function GoalsView({
 
             <div className="milestone-track-row">
               <div className="milestone-badge">
-                <div className="milestone-circle">{milestones.currentMilestone ? '🏅' : '🌱'}</div>
+                <div className="milestone-circle">{hasWeightEntries && milestones.currentMilestone ? '🏅' : '🌱'}</div>
                 <span className="milestone-pill tabular">
-                  {milestones.currentMilestone ? milestones.currentMilestone.label : 'Start'}
+                  {hasWeightEntries && milestones.currentMilestone ? milestones.currentMilestone.label : 'Start'}
                 </span>
               </div>
 
               <div className="milestone-bar-track">
                 <div
                   className="milestone-bar-fill"
-                  style={{ width: `${milestones.progressPct}%` }}
+                  style={{ width: `${hasWeightEntries ? milestones.progressPct : 0}%` }}
                 />
               </div>
 
               <div className="milestone-badge">
                 <div className="milestone-circle locked">?</div>
-                <span className="milestone-pill locked tabular">{milestones.nextMilestone.label}</span>
+                <span className="milestone-pill locked tabular">
+                  {hasWeightEntries ? milestones.nextMilestone.label : '2 lbs'}
+                </span>
               </div>
             </div>
 
             {showTimeline && (
               <div className="milestone-grid">
                 {milestones.all.map((m) => (
-                  <div key={m.lbs} className={`milestone-tile ${m.achieved ? 'done' : ''}`}>
+                  <div key={m.lbs} className={`milestone-tile ${hasWeightEntries && m.achieved ? 'done' : ''}`}>
                     <div style={{ fontWeight: 800 }} className="tabular">{m.label}</div>
                     <div className="helper-note">{m.comparison}</div>
                   </div>
@@ -581,7 +648,7 @@ export function GoalsView({
               <div>
                 <div className="helper-note">Projected Goal</div>
                 <strong>
-                  {projection.projectedDateStr
+                  {hasWeightEntries && projection.projectedDateStr
                     ? formatShortDate(projection.projectedDateStr)
                     : '—'}
                 </strong>

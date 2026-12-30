@@ -32,7 +32,9 @@ function AppShell() {
     selectedDate,
     setSelectedDate,
     profile,
+    hasSavedProfile,
     foodEntries,
+    weightEntries,
     customFoods,
     addFoodEntry,
     updateFoodEntry,
@@ -492,7 +494,13 @@ function AppShell() {
       {weightModalOpen && (
         <RecordWeightModal
           initialDate={selectedDate}
-          currentWeightLbs={profile.currentWeightLbs}
+          currentWeightLbs={
+            weightEntries.length > 0
+              ? weightEntries[weightEntries.length - 1].weightLbs
+              : hasSavedProfile
+                ? profile.currentWeightLbs
+                : null
+          }
           unitSystem={profile.unitSystem}
           onClose={() => setWeightModalOpen(false)}
           onSave={async (date, wLbs, note) => {

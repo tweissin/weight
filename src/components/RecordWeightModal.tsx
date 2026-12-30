@@ -5,7 +5,7 @@ import { kgToLbs, lbsToKg } from '../utils/calculations';
 
 interface RecordWeightModalProps {
   initialDate: string;
-  currentWeightLbs: number;
+  currentWeightLbs: number | null;
   unitSystem: UnitSystem;
   onClose: () => void;
   onSave: (date: string, weightLbs: number, note: string) => Promise<boolean>;
@@ -20,9 +20,11 @@ export function RecordWeightModal({
 }: RecordWeightModalProps) {
   const [date, setDate] = useState(initialDate);
   const [weightInput, setWeightInput] = useState(
-    unitSystem === 'metric'
-      ? lbsToKg(currentWeightLbs).toFixed(1)
-      : currentWeightLbs.toFixed(1),
+    currentWeightLbs === null
+      ? ''
+      : unitSystem === 'metric'
+        ? lbsToKg(currentWeightLbs).toFixed(1)
+        : currentWeightLbs.toFixed(1),
   );
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
@@ -79,6 +81,7 @@ export function RecordWeightModal({
               className="input tabular"
               style={{ fontSize: '1.25rem', fontWeight: 800 }}
               value={weightInput}
+              placeholder={unitSystem === 'metric' ? 'e.g. 85.0' : 'e.g. 185.0'}
               onChange={(e) => setWeightInput(e.target.value)}
             />
           </div>

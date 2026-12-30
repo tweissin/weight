@@ -35,13 +35,8 @@ export function WeightChart({
   const todayStr = getTodayStr();
 
   const points = useMemo(() => {
-    const raw =
-      entries.length > 0
-        ? entries.map((e) => ({ date: e.date, weightLbs: e.weightLbs, note: e.note }))
-        : [
-            { date: startDate, weightLbs: startWeightLbs, note: 'Start weight' },
-            { date: todayStr, weightLbs: currentWeightLbs, note: 'Current weight' },
-          ];
+    if (entries.length === 0) return [];
+    const raw = entries.map((e) => ({ date: e.date, weightLbs: e.weightLbs, note: e.note }));
 
     const cutoffMap: Partial<Record<GoalTimeframe, number>> = {
       '1W': 7,
@@ -55,7 +50,20 @@ export function WeightChart({
     const cutoff = shiftDateStr(todayStr, -days);
     const filtered = raw.filter((p) => p.date >= cutoff);
     return filtered.length > 0 ? filtered : raw.slice(-2);
-  }, [currentWeightLbs, entries, startDate, startWeightLbs, timeframe, todayStr]);
+  }, [entries, timeframe, todayStr]);
+
+  if (points.length === 0) {
+    return (
+      <div className="empty-state">
+        No weigh-ins recorded yet. Tap Record Weight to plot your trend.
+      </div>
+    );
+  }
+
+  // Keep props referenced cleanly in case callers still pass them
+  void startWeightLbs;
+  void startDate;
+  void currentWeightLbs;
 
   const W = 560;
   const H = 220;
@@ -101,6 +109,9 @@ export function WeightChart({
     y: yOf(v),
   }));
 
+  const showFirstBadge = points.length > 1 && Math.abs(xOf(lastPt.date) - xOf(firstPt.date)) >= 58;
+  const showLeftDateLabel = points.length > 1 && xOf(lastPt.date) - padL >= 75;
+
   const activePoint = hoverIdx !== null ? points[hoverIdx] : null;
 
   return (
@@ -113,9 +124,9 @@ export function WeightChart({
         aria-label="Weight history and goal projection chart"
       >
         {/* Y-axis labels on right */}
-        {yTicks.map((t) => (
+        {yTicks.map((t, idx) => (
           <text
-            key={t.label}
+            key={`${t.lbs}-${idx}`}
             x={W - 8}
             y={t.y + 4}
             textAnchor="end"
@@ -157,27 +168,29 @@ export function WeightChart({
         )}
 
         {/* First point orange callout badge */}
-        <g>
-          <circle cx={xOf(firstPt.date)} cy={yOf(firstPt.weightLbs)} r="4" fill="#6f6a64" />
-          <rect
-            x={Math.max(padL, xOf(firstPt.date) - 24)}
-            y={Math.max(2, yOf(firstPt.weightLbs) - 30)}
-            width="48"
-            height="20"
-            rx="6"
-            fill="#e85d2a"
-          />
-          <text
-            x={Math.max(padL + 24, xOf(firstPt.date))}
-            y={Math.max(16, yOf(firstPt.weightLbs) - 16)}
-            textAnchor="middle"
-            fontSize="11.5"
-            fontWeight="800"
-            fill="#fff"
-          >
-            {formatWeightValue(firstPt.weightLbs, unitSystem)}
-          </text>
-        </g>
+        {showFirstBadge && (
+          <g>
+            <circle cx={xOf(firstPt.date)} cy={yOf(firstPt.weightLbs)} r="4" fill="#6f6a64" />
+            <rect
+              x={Math.max(padL, xOf(firstPt.date) - 24)}
+              y={Math.max(2, yOf(firstPt.weightLbs) - 30)}
+              width="48"
+              height="20"
+              rx="6"
+              fill="#e85d2a"
+            />
+            <text
+              x={Math.max(padL + 24, xOf(firstPt.date))}
+              y={Math.max(16, yOf(firstPt.weightLbs) - 16)}
+              textAnchor="middle"
+              fontSize="11.5"
+              fontWeight="800"
+              fill="#fff"
+            >
+              {formatWeightValue(firstPt.weightLbs, unitSystem)}
+            </text>
+          </g>
+        )}
 
         {/* Latest point orange callout badge */}
         <g>
@@ -218,19 +231,36 @@ export function WeightChart({
         ))}
 
         {/* X-axis date labels */}
-        <text x={padL} y={H - 8} textAnchor="start" fontSize="11.5" fill="#8c8379" fontWeight="600">
-          {formatMonthYear(firstPt.date)}
-        </text>
-        <text
-          x={xOf(lastPt.date)}
-          y={H - 8}
-          textAnchor={showProjection ? 'middle' : 'end'}
-          fontSize="11.5"
-          fill="#8c8379"
-          fontWeight="600"
-        >
-          {formatShortDate(lastPt.date)}
-        </text>
+        {points.length === 1 ? (
+          <text
+            x={xOf(firstPt.date)}
+            y={H - 8}
+            textAnchor="start"
+            fontSize="11.5"
+            fill="#8c8379"
+            fontWeight="600"
+          >
+            {formatShortDate(firstPt.date)}
+          </text>
+        ) : (
+          <>
+            {showLeftDateLabel && (
+              <text x={padL} y={H - 8} textAnchor="start" fontSize="11.5" fill="#8c8379" fontWeight="600">
+                {formatMonthYear(firstPt.date)}
+              </text>
+            )}
+            <text
+              x={xOf(lastPt.date)}
+              y={H - 8}
+              textAnchor={showProjection ? 'middle' : 'end'}
+              fontSize="11.5"
+              fill="#8c8379"
+              fontWeight="600"
+            >
+              {formatShortDate(lastPt.date)}
+            </text>
+          </>
+        )}
         {showProjection && (
           <text
             x={W - padR}
