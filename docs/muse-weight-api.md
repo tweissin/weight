@@ -2,8 +2,8 @@
 
 Design document for adding authenticated read/write food-logging access (`GET /summary`, `GET /foods`, `POST /foods`, `PATCH /foods/:id`, `GET /custom-foods`, `POST /custom-foods`, `PATCH /custom-foods/:id`) so Muse can record foods eaten via chat/voice, using per-person `uid`-bound scoped bearer tokens, optimistic concurrency, idempotency, rate limiting, and atomic audit logging.
 
-- **Status:** Deployed & live (2026-12-29) — Phase 0 (rules & indexes live), Phase 1 (infra/secret/TTLs live), and Phase 2 (`museWeightApi` live + 19/19 tests passing; web client PR pending merge) complete; Phase 3 (Muse skill wiring & end-to-end tests) next; Phase B and Phase C deferred
-- **Related:** [README](../README.md) | [Firestore Data Blueprint](../firebase-blueprint.json) | [Firestore Security Rules](../firestore.rules)
+- **Status:** Complete & live (2026-12-29) — Phase A (Phases 0, 1, 2, and 3: rules/indexes, infra/secret/TTLs, `museWeightApi` deployed live with 19/19 tests passing, web client PR #5 merged & live on AWS, and end-to-end Muse voice/chat integration verified) complete; Phase B and Phase C deferred
+- **Related:** [README](../README.md) | [Architecture](architecture.md) | [Apple Health iOS Shortcut](apple-health-ios-shortcut.md) | [Roadmap](roadmap.md) | [Firestore Data Blueprint](../firebase-blueprint.json) | [Firestore Security Rules](../firestore.rules)
 - **Scope decision:** Build and prove Phase A food logging + the `uid`-bound scoped token model with Tom's Muse first. Revisit Phase B (exercise, weigh-ins, water/done logging) and Phase C (Kathy's isolated account) only after Phase A is proven live.
 
 ---
@@ -377,24 +377,26 @@ Applied on `POST` and `PATCH` before computing `requestHash` and diffs:
 
 > **Staging / single-DB strategy:** Calora shares the single `(default)` Firestore database in `shopping-list-c3ab2`. Smoke test live writes with clearly labeled throwaway entries on **today's** date and delete them in the Calora web app afterward.
 
-1. **Phase 0 — Rules, Indexes & Client Compatibility (Done 2026-12-29; web PR pending merge):** Updated `firestore.rules` (audited 4/5 independently on `weight_*`, `shopping_*` preserved verbatim) and released to `cloud.firestore/(default)` (`ruleset 3c9cf5b0-6d8c-4cab-ba11-aa4dce41c4fc`); created `READY` `(ownerId ASC, date ASC)` composite indexes on `weight_food_entries` and `weight_exercise_entries`; updated `AppContext.tsx` to stamp `version: 1, source: 'web'` and increment `version` transactionally on edits.
+1. **Phase 0 — Rules, Indexes & Client Compatibility (Done 2026-12-29):** Updated `firestore.rules` (audited 4/5 independently on `weight_*`, `shopping_*` preserved verbatim) and released to `cloud.firestore/(default)` (`ruleset 3c9cf5b0-6d8c-4cab-ba11-aa4dce41c4fc`); created `READY` `(ownerId ASC, date ASC)` composite indexes on `weight_food_entries` and `weight_exercise_entries`; updated `AppContext.tsx` to stamp `version: 1, source: 'web'` and increment `version` transactionally on edits (PR #5 merged & deployed live to AWS).
 2. **Phase 1 — Provision Infrastructure (Done 2026-12-29):** Keyless `muse-weight-writer` SA (`roles/datastore.user`, `roles/logging.logWriter`), SHA-256 hashed `MUSE_WEIGHT_API_TOKENS` secret version `1` enabled, secret-scoped `roles/secretmanager.secretAccessor` bound on `MUSE_WEIGHT_API_TOKENS` only, and `ACTIVE` Firestore TTL policies on `expiresAt` for `weight_idempotency`, `weight_rate_limits`, and `weight_audit_log`.
 3. **Phase 2 — Build, Test, Deploy & Verify Live Contract (Done 2026-12-29):** Implemented `functions/` (`museWeightApi`), passed 19/19 tests (including concurrent `POST`/`PATCH`, `replayedDeleted`, rate limits, fail-closed secrets, DST dates, and cross-runtime `GET /summary` parity vs. `src/utils/calculations.ts`), deployed revision `museweightapi-00001-xis` (`ACTIVE`, `256Mi`, `1` CPU, `maxInstances: 2`, `concurrency: 20`), and verified `401 {"error":"unauthorized"}` with `cache-control: no-store` (confirming `MUSE_WEIGHT_API_TOKENS:1` passed cold-start validation).
-4. **Phase 3 — Muse Integration (Pending):** Confirm token is saved in Muse's Secure Vault entry card, wire Muse's food-logging skill with Section 4's rules and the live Base URL, merge the web client PR, and run end-to-end voice/chat tests.
+4. **Phase 3 — Muse Integration (Done 2026-12-29):** Token stored in Muse's Secure Vault entry card, Muse's food-logging skill wired with Section 4's rules and the live Base URL, web client PR #5 merged & live on AWS, and end-to-end voice/chat food logging verified.
 
 ### Phase 2 Test Plan Checklist
 
-- [ ] **Concurrent identical `POST`:** Same `Idempotency-Key` + payload in parallel → exactly one `201 Created`, one `200 OK` (`Idempotency-Replayed: true`, `replayedDeleted: false`).
-- [ ] **Concurrent `PATCH`:** Same `If-Match` in parallel → exactly one `200 OK`, one `409 version_conflict`.
-- [ ] **Replay after external delete:** Delete the created doc directly, replay original `POST` → `200 OK`, `Idempotency-Replayed: true`, `replayedDeleted: true`.
-- [ ] **Expired idempotency record:** Record with `expiresAt < now` still present before TTL purge → treated as expired, creates a new entry.
-- [ ] **Web-app version bump race:** Log food via Muse (`version: 1`), edit in Calora PWA (`version: 2`), retry Muse `PATCH` with `If-Match: 1` → `409 version_conflict` (`currentVersion: 2`).
-- [ ] **Fail-closed secret validation:** Malformed JSON, empty array, duplicate `id`, duplicate `sha256`, non-64-char hex, unknown/Phase-B scope, invalid IANA timezone, missing `uid` → all requests return `500` with no secret leaked in logs.
-- [ ] **Date handling:** Default-date resolution across DST transitions and at `00:30` local time; impossible calendar dates (`2026-02-30`) rejected; write date bounds (`> +1d`, `> 730d` ago) return `400 date_out_of_range`.
-- [ ] **Rate-limit boundaries:** 30th vs. 31st write in a UTC minute (`429`, sane `Retry-After >= 1`), plus verification that replays, no-op `PATCH`es, and errors do not consume durable write quota while in-memory caps trigger properly.
-- [ ] **`GET /summary` golden-fixture parity:** Shared JSON fixtures exercised against both `src/utils/calculations.ts` and `museWeightApi` (saved profile, missing profile defaults, malformed profile field fallback, `>200` entries in one day summed accurately).
-- [ ] **`GET /foods` & `GET /custom-foods` truncation:** Deterministic sorting before `limit` slicing, accurate `truncated: true | false`, and scan-cap behavior.
-- [ ] **Normalization & rounding:** Accept-and-round integers (`143.6` → `144`), post-rounding bounds (`servingAmount: 0.051` → `0.05` passes, `0.04` fails), negative/non-finite rejection, brand-strip before safe capitalization (overlapping brand prefix test + `"eBay"` / `"iPhone"` preserved).
+*All 11 scenarios below are covered by `npm --prefix functions test` (19/19 passing).*
+
+- [x] **Concurrent identical `POST`:** Same `Idempotency-Key` + payload in parallel → exactly one `201 Created`, one `200 OK` (`Idempotency-Replayed: true`, `replayedDeleted: false`).
+- [x] **Concurrent `PATCH`:** Same `If-Match` in parallel → exactly one `200 OK`, one `409 version_conflict`.
+- [x] **Replay after external delete:** Delete the created doc directly, replay original `POST` → `200 OK`, `Idempotency-Replayed: true`, `replayedDeleted: true`.
+- [x] **Expired idempotency record:** Record with `expiresAt < now` still present before TTL purge → treated as expired, creates a new entry.
+- [x] **Web-app version bump race:** Log food via Muse (`version: 1`), edit in Calora PWA (`version: 2`), retry Muse `PATCH` with `If-Match: 1` → `409 version_conflict` (`currentVersion: 2`).
+- [x] **Fail-closed secret validation:** Malformed JSON, empty array, duplicate `id`, duplicate `sha256`, non-64-char hex, unknown/Phase-B scope, invalid IANA timezone, missing `uid` → all requests return `500` with no secret leaked in logs.
+- [x] **Date handling:** Default-date resolution across DST transitions and at `00:30` local time; impossible calendar dates (`2026-02-30`) rejected; write date bounds (`> +1d`, `> 730d` ago) return `400 date_out_of_range`.
+- [x] **Rate-limit boundaries:** 30th vs. 31st write in a UTC minute (`429`, sane `Retry-After >= 1`), plus verification that replays, no-op `PATCH`es, and errors do not consume durable write quota while in-memory caps trigger properly.
+- [x] **`GET /summary` golden-fixture parity:** Shared JSON fixtures exercised against both `src/utils/calculations.ts` and `museWeightApi` (saved profile, missing profile defaults, malformed profile field fallback, `>200` entries in one day summed accurately).
+- [x] **`GET /foods` & `GET /custom-foods` truncation:** Deterministic sorting before `limit` slicing, accurate `truncated: true | false`, and scan-cap behavior.
+- [x] **Normalization & rounding:** Accept-and-round integers (`143.6` → `144`), post-rounding bounds (`servingAmount: 0.051` → `0.05` passes, `0.04` fails), negative/non-finite rejection, brand-strip before safe capitalization (overlapping brand prefix test + `"eBay"` / `"iPhone"` preserved).
 
 ---
 
