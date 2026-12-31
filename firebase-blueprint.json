@@ -84,6 +84,8 @@
         "durationMin": { "type": "number" },
         "caloriesBurned": { "type": "number" },
         "intensity": { "type": "string", "enum": ["light", "moderate", "vigorous"] },
+        "version": { "type": "integer", "minimum": 1, "description": "Optional optimistic concurrency version incremented on every write." },
+        "source": { "type": "string", "enum": ["web", "muse"], "description": "Optional immutable entry provenance." },
         "createdAt": { "type": "string", "format": "firestore-timestamp", "description": "Firestore server timestamp." },
         "updatedAt": { "type": "string", "format": "firestore-timestamp", "description": "Firestore server timestamp." }
       },
@@ -101,6 +103,8 @@
         "date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
         "weightLbs": { "type": "number" },
         "note": { "type": "string", "maxLength": 200 },
+        "version": { "type": "integer", "minimum": 1, "description": "Optional optimistic concurrency version incremented on every write." },
+        "source": { "type": "string", "enum": ["web", "muse"], "description": "Optional immutable entry provenance." },
         "createdAt": { "type": "string", "format": "firestore-timestamp", "description": "Firestore server timestamp." },
         "updatedAt": { "type": "string", "format": "firestore-timestamp", "description": "Firestore server timestamp." }
       },
@@ -116,6 +120,8 @@
         "isDoneLogging": { "type": "boolean" },
         "waterOz": { "type": "number" },
         "waterGoalOz": { "type": "number" },
+        "version": { "type": "integer", "minimum": 1, "description": "Optional optimistic concurrency version incremented on every write." },
+        "source": { "type": "string", "enum": ["web", "muse"], "description": "Optional immutable entry provenance." },
         "createdAt": { "type": "string", "format": "firestore-timestamp", "description": "Firestore server timestamp." },
         "updatedAt": { "type": "string", "format": "firestore-timestamp", "description": "Firestore server timestamp." }
       },

@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
-import { PHASE_A_SCOPES, SHA256_HEX_REGEX } from './constants.js';
+import { SHA256_HEX_REGEX, VALID_SCOPES } from './constants.js';
 
-const VALID_SCOPES_SET = new Set(PHASE_A_SCOPES);
+const VALID_SCOPES_SET = new Set(VALID_SCOPES);
 
 function isValidTimeZone(tz) {
   if (typeof tz !== 'string' || tz.trim().length === 0) return false;

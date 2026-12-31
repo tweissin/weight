@@ -2,19 +2,30 @@ import { authenticateBearer, getMissingScopes, loadAndValidateTokens } from './a
 import {
   COLLECTIONS,
   DOC_ID_REGEX,
+  EXERCISE_CATEGORIES,
   FOOD_CATEGORIES,
   IDEMPOTENCY_KEY_REGEX,
   LIMITS,
   MEAL_ORDER,
 } from './constants.js';
-import { diffDays, getTodayInTimezone, isValidCalendarDate, shiftDate } from './dates.js';
+import {
+  diffDays,
+  getTodayInTimezone,
+  isDateWithinWriteBounds,
+  isValidCalendarDate,
+  shiftDate,
+} from './dates.js';
 import {
   canonicalStringify,
   computeDiff,
   normalizeAndValidateCustomFoodCreate,
   normalizeAndValidateCustomFoodPatch,
+  normalizeAndValidateDailyStatusPatch,
+  normalizeAndValidateExerciseCreate,
+  normalizeAndValidateExercisePatch,
   normalizeAndValidateFoodCreate,
   normalizeAndValidateFoodPatch,
+  normalizeAndValidateWeightPut,
   normalizeMealType,
   sha256Hex,
 } from './normalize.js';
@@ -24,10 +35,11 @@ import {
   evaluateWriteRateLimits,
   getRateLimitBucketRefs,
 } from './rateLimit.js';
-import { buildDailySummary } from './summary.js';
+import { buildDailySummary, calculateRecommendedBudgetFromProfile } from './summary.js';
 
 const MEAL_RANK = new Map(MEAL_ORDER.map((m, idx) => [m, idx]));
 const CATEGORY_SET = new Set(FOOD_CATEGORIES);
+const EXERCISE_CATEGORY_SET = new Set(EXERCISE_CATEGORIES);
 
 function toIsoString(val) {
   if (!val) return null;
@@ -726,6 +738,607 @@ export function createHandler({
     return sendJson(res, outcome.status, outcome.payload, outcome.headers);
   }
 
+  async function handleGetWeight(res, principal, params, nowDate) {
+    const nowMs = nowDate.getTime();
+    if (!checkScopes(res, principal, ['read'], nowMs, false)) return;
+    if (!checkReadLimit(res, nowMs)) return;
+
+    const allowedParams = new Set(['date', 'days', 'from', 'to', 'limit']);
+    for (const key of params.keys()) {
+      if (!allowedParams.has(key)) {
+        return sendJson(res, 400, { error: 'unknown_query_param', param: key });
+      }
+    }
+
+    const hasDate = params.has('date');
+    const hasDays = params.has('days');
+    const hasFrom = params.has('from');
+    const hasTo = params.has('to');
+
+    if ((hasFrom && !hasTo) || (!hasFrom && hasTo)) {
+      return sendJson(res, 400, { error: 'invalid_date_range' });
+    }
+    const modeCount = (hasDate ? 1 : 0) + (hasDays ? 1 : 0) + (hasFrom ? 1 : 0);
+    if (modeCount > 1) {
+      return sendJson(res, 400, { error: 'conflicting_date_params' });
+    }
+
+    const today = getTodayInTimezone(principal.timezone, nowDate);
+    let from = shiftDate(today, -29); // default 30 days inclusive ending today
+    let to = today;
+
+    if (hasDate) {
+      const d = params.get('date');
+      if (!isValidCalendarDate(d)) return sendJson(res, 400, { error: 'invalid_date' });
+      from = d;
+      to = d;
+    } else if (hasDays) {
+      const days = parsePositiveIntParam(params.get('days'), 1, LIMITS.MAX_WEIGHT_RANGE_DAYS);
+      if (days === null) return sendJson(res, 400, { error: 'invalid_days' });
+      from = shiftDate(today, -(days - 1));
+      to = today;
+    } else if (hasFrom && hasTo) {
+      const f = params.get('from');
+      const t = params.get('to');
+      if (!isValidCalendarDate(f) || !isValidCalendarDate(t) || f > t) {
+        return sendJson(res, 400, { error: 'invalid_date_range' });
+      }
+      if (diffDays(f, t) + 1 > LIMITS.MAX_WEIGHT_RANGE_DAYS) {
+        return sendJson(res, 400, { error: 'date_range_too_large' });
+      }
+      from = f;
+      to = t;
+    }
+
+    let limit = LIMITS.DEFAULT_LIST_LIMIT;
+    if (params.has('limit')) {
+      const parsedLimit = parsePositiveIntParam(params.get('limit'), 1, LIMITS.MAX_LIST_LIMIT);
+      if (parsedLimit === null) return sendJson(res, 400, { error: 'invalid_limit' });
+      limit = parsedLimit;
+    }
+
+    const snap = await db
+      .collection(COLLECTIONS.WEIGHT_ENTRIES)
+      .where('ownerId', '==', principal.uid)
+      .where('date', '>=', from)
+      .where('date', '<=', to)
+      .orderBy('date', 'asc')
+      .limit(LIMITS.MAX_WEIGHT_SCAN)
+      .get();
+
+    const scanHitCap = snap.docs.length >= LIMITS.MAX_WEIGHT_SCAN;
+    const rows = snap.docs.map((d) => ({ id: d.id, data: d.data() }));
+    rows.sort((a, b) => String(b.data.date || '').localeCompare(String(a.data.date || '')));
+
+    const truncated = scanHitCap || rows.length > limit;
+    const sliced = rows.slice(0, limit).map((r) => serializeDoc(r.id, r.data));
+
+    return sendJson(res, 200, {
+      from,
+      to,
+      count: sliced.length,
+      truncated,
+      generatedAt: nowDate.toISOString(),
+      items: sliced,
+    });
+  }
+
+  async function handlePutWeight(req, res, principal, date, nowDate) {
+    const nowMs = nowDate.getTime();
+    if (!checkScopes(res, principal, ['log_weight'], nowMs, true)) return;
+
+    if (!isValidCalendarDate(date)) {
+      return respondWriteError(res, 400, { error: 'invalid_date' }, nowMs);
+    }
+    if (!isDateWithinWriteBounds(date, principal.timezone, nowDate, LIMITS.WEIGHT_WRITE_PAST_DAYS_MAX)) {
+      return respondWriteError(
+        res,
+        400,
+        { error: 'date_out_of_range', message: 'date must be within 3650 days in the past and 1 day in the future' },
+        nowMs,
+      );
+    }
+
+    const ifMatchParsed = parseIfMatch(getHeader(req, 'if-match'));
+    if (ifMatchParsed.error) {
+      return respondWriteError(res, 400, { error: ifMatchParsed.error }, nowMs);
+    }
+
+    const parsedBody = parseJsonBody(req);
+    if (parsedBody.error) {
+      return respondWriteError(res, parsedBody.status, parsedBody.error, nowMs);
+    }
+
+    const validation = normalizeAndValidateWeightPut(parsedBody.body);
+    if (validation.error) {
+      return respondWriteError(res, 400, validation.error, nowMs);
+    }
+
+    const entryId = `${principal.uid}_${date}`;
+    const weightRef = db.collection(COLLECTIONS.WEIGHT_ENTRIES).doc(entryId);
+    const profileRef = db.collection(COLLECTIONS.PROFILES).doc(principal.uid);
+    const newerQuery = db
+      .collection(COLLECTIONS.WEIGHT_ENTRIES)
+      .where('ownerId', '==', principal.uid)
+      .where('date', '>', date)
+      .orderBy('date', 'asc')
+      .limit(1);
+    const bucketInfo = getRateLimitBucketRefs(db, principal.id, nowMs);
+    const nowTs = Timestamp.fromMillis(nowMs);
+
+    function computeProfileSyncUpdates(profileSnap, newerSnap, weightLbs) {
+      if (!profileSnap.exists || !newerSnap.empty) return null;
+      const pData = profileSnap.data() || {};
+      const updates = {};
+      if (pData.currentWeightLbs !== weightLbs) {
+        updates.currentWeightLbs = weightLbs;
+      }
+      if (pData.customBudgetOverride !== true) {
+        const recBudget = calculateRecommendedBudgetFromProfile(pData, weightLbs);
+        if (recBudget !== null && pData.dailyCalorieBudget !== recBudget) {
+          updates.dailyCalorieBudget = recBudget;
+        }
+      }
+      return Object.keys(updates).length > 0 ? updates : null;
+    }
+
+    const outcome = await db.runTransaction(async (tx) => {
+      // ALL reads before any writes.
+      const [weightSnap, profileSnap, newerSnap] = await Promise.all([
+        tx.get(weightRef),
+        tx.get(profileRef),
+        tx.get(newerQuery),
+      ]);
+
+      if (!weightSnap.exists) {
+        if (ifMatchParsed.value !== null) {
+          return {
+            status: 409,
+            payload: { error: 'version_conflict', currentVersion: 0 },
+            isWriteError: true,
+          };
+        }
+
+        const [minuteSnap, daySnap] = await Promise.all([
+          tx.get(bucketInfo.minuteRef),
+          tx.get(bucketInfo.dayRef),
+        ]);
+        const rl = evaluateWriteRateLimits(minuteSnap, daySnap, bucketInfo, nowMs);
+        if (!rl.allowed) {
+          return {
+            status: 429,
+            headers: { 'Retry-After': rl.retryAfterSec },
+            payload: { error: 'rate_limit_exceeded' },
+          };
+        }
+
+        const storedDoc = {
+          ownerId: principal.uid,
+          date,
+          weightLbs: validation.data.weightLbs,
+          note: validation.data.note !== undefined ? validation.data.note : '',
+          source: 'muse',
+          version: 1,
+          createdAt: nowTs,
+          updatedAt: nowTs,
+        };
+        const serialized = serializeDoc(entryId, storedDoc);
+        const auditRef = db.collection(COLLECTIONS.AUDIT_LOG).doc();
+        const profileUpdates = computeProfileSyncUpdates(profileSnap, newerSnap, storedDoc.weightLbs);
+
+        tx.set(weightRef, storedDoc);
+        if (profileUpdates) {
+          tx.update(profileRef, { ...profileUpdates, updatedAt: nowTs });
+        }
+        tx.set(auditRef, {
+          timestamp: nowTs,
+          expiresAt: Timestamp.fromMillis(nowMs + LIMITS.AUDIT_TTL_MS),
+          action: 'weight.create',
+          principalId: principal.id,
+          principal: principal.principal,
+          uid: principal.uid,
+          initials: principal.initials,
+          collection: COLLECTIONS.WEIGHT_ENTRIES,
+          docId: entryId,
+          before: null,
+          after: serialized,
+          changedFields: ['date', 'weightLbs', 'note'],
+        });
+        applyWriteRateLimitIncrements(tx, rl, bucketInfo, Timestamp, nowMs);
+
+        return { status: 201, payload: { item: serialized, profileUpdated: Boolean(profileUpdates) } };
+      }
+
+      const existing = weightSnap.data();
+      if (existing.ownerId !== principal.uid) {
+        return { status: 404, payload: { error: 'not_found' }, isWriteError: true };
+      }
+
+      const currentVersion = normalizeVersion(existing.version);
+      if (ifMatchParsed.value !== null && ifMatchParsed.value !== currentVersion) {
+        return {
+          status: 409,
+          payload: { error: 'version_conflict', currentVersion },
+          isWriteError: true,
+        };
+      }
+
+      const candidate = { weightLbs: validation.data.weightLbs };
+      if (validation.data.note !== undefined) {
+        candidate.note = validation.data.note;
+      }
+      const { before, after, changedFields } = computeDiff(existing, candidate);
+      if (changedFields.length === 0) {
+        return {
+          status: 200,
+          payload: { item: serializeDoc(entryId, existing), profileUpdated: false },
+        };
+      }
+
+      const [minuteSnap, daySnap] = await Promise.all([
+        tx.get(bucketInfo.minuteRef),
+        tx.get(bucketInfo.dayRef),
+      ]);
+      const rl = evaluateWriteRateLimits(minuteSnap, daySnap, bucketInfo, nowMs);
+      if (!rl.allowed) {
+        return {
+          status: 429,
+          headers: { 'Retry-After': rl.retryAfterSec },
+          payload: { error: 'rate_limit_exceeded' },
+        };
+      }
+
+      const nextVersion = currentVersion + 1;
+      const updatePayload = {
+        ...after,
+        version: nextVersion,
+        updatedAt: nowTs,
+      };
+      const serialized = serializeDoc(entryId, { ...existing, ...updatePayload });
+      const auditRef = db.collection(COLLECTIONS.AUDIT_LOG).doc();
+      const profileUpdates = computeProfileSyncUpdates(profileSnap, newerSnap, validation.data.weightLbs);
+
+      tx.update(weightRef, updatePayload);
+      if (profileUpdates) {
+        tx.update(profileRef, { ...profileUpdates, updatedAt: nowTs });
+      }
+      tx.set(auditRef, {
+        timestamp: nowTs,
+        expiresAt: Timestamp.fromMillis(nowMs + LIMITS.AUDIT_TTL_MS),
+        action: 'weight.update',
+        principalId: principal.id,
+        principal: principal.principal,
+        uid: principal.uid,
+        initials: principal.initials,
+        collection: COLLECTIONS.WEIGHT_ENTRIES,
+        docId: entryId,
+        before,
+        after,
+        changedFields,
+      });
+      applyWriteRateLimitIncrements(tx, rl, bucketInfo, Timestamp, nowMs);
+
+      return { status: 200, payload: { item: serialized, profileUpdated: Boolean(profileUpdates) } };
+    });
+
+    if (outcome.isWriteError) {
+      return respondWriteError(res, outcome.status, outcome.payload, nowMs, outcome.headers);
+    }
+    return sendJson(res, outcome.status, outcome.payload, outcome.headers);
+  }
+
+  async function handleGetExercise(res, principal, params, nowDate) {
+    const nowMs = nowDate.getTime();
+    if (!checkScopes(res, principal, ['read'], nowMs, false)) return;
+    if (!checkReadLimit(res, nowMs)) return;
+
+    const allowedParams = new Set(['date', 'days', 'from', 'to', 'category', 'limit']);
+    for (const key of params.keys()) {
+      if (!allowedParams.has(key)) {
+        return sendJson(res, 400, { error: 'unknown_query_param', param: key });
+      }
+    }
+
+    const hasDate = params.has('date');
+    const hasDays = params.has('days');
+    const hasFrom = params.has('from');
+    const hasTo = params.has('to');
+
+    if ((hasFrom && !hasTo) || (!hasFrom && hasTo)) {
+      return sendJson(res, 400, { error: 'invalid_date_range' });
+    }
+    const modeCount = (hasDate ? 1 : 0) + (hasDays ? 1 : 0) + (hasFrom ? 1 : 0);
+    if (modeCount > 1) {
+      return sendJson(res, 400, { error: 'conflicting_date_params' });
+    }
+
+    const today = getTodayInTimezone(principal.timezone, nowDate);
+    let from = today;
+    let to = today;
+
+    if (hasDate) {
+      const d = params.get('date');
+      if (!isValidCalendarDate(d)) return sendJson(res, 400, { error: 'invalid_date' });
+      from = d;
+      to = d;
+    } else if (hasDays) {
+      const days = parsePositiveIntParam(params.get('days'), 1, LIMITS.MAX_RANGE_DAYS);
+      if (days === null) return sendJson(res, 400, { error: 'invalid_days' });
+      from = shiftDate(today, -(days - 1));
+      to = today;
+    } else if (hasFrom && hasTo) {
+      const f = params.get('from');
+      const t = params.get('to');
+      if (!isValidCalendarDate(f) || !isValidCalendarDate(t) || f > t) {
+        return sendJson(res, 400, { error: 'invalid_date_range' });
+      }
+      if (diffDays(f, t) + 1 > LIMITS.MAX_RANGE_DAYS) {
+        return sendJson(res, 400, { error: 'date_range_too_large' });
+      }
+      from = f;
+      to = t;
+    }
+
+    let categoryFilter = null;
+    if (params.has('category')) {
+      const c = params.get('category').trim().toLowerCase();
+      if (!EXERCISE_CATEGORY_SET.has(c)) {
+        return sendJson(res, 400, { error: 'invalid_category' });
+      }
+      categoryFilter = c;
+    }
+
+    let limit = LIMITS.DEFAULT_LIST_LIMIT;
+    if (params.has('limit')) {
+      const parsedLimit = parsePositiveIntParam(params.get('limit'), 1, LIMITS.MAX_LIST_LIMIT);
+      if (parsedLimit === null) return sendJson(res, 400, { error: 'invalid_limit' });
+      limit = parsedLimit;
+    }
+
+    const snap = await db
+      .collection(COLLECTIONS.EXERCISE_ENTRIES)
+      .where('ownerId', '==', principal.uid)
+      .where('date', '>=', from)
+      .where('date', '<=', to)
+      .orderBy('date', 'asc')
+      .limit(LIMITS.MAX_EXERCISE_SCAN)
+      .get();
+
+    const scanHitCap = snap.docs.length >= LIMITS.MAX_EXERCISE_SCAN;
+    let rows = snap.docs.map((d) => ({ id: d.id, data: d.data() }));
+    if (categoryFilter) {
+      rows = rows.filter((r) => r.data.category === categoryFilter);
+    }
+
+    rows.sort((a, b) => {
+      if (a.data.date !== b.data.date) return String(b.data.date || '').localeCompare(String(a.data.date || ''));
+      const createdDiff = toEpochMs(a.data.createdAt) - toEpochMs(b.data.createdAt);
+      if (createdDiff !== 0) return createdDiff;
+      return String(a.data.name || '').localeCompare(String(b.data.name || ''));
+    });
+
+    const truncated = scanHitCap || rows.length > limit;
+    const sliced = rows.slice(0, limit).map((r) => serializeDoc(r.id, r.data));
+
+    return sendJson(res, 200, {
+      from,
+      to,
+      count: sliced.length,
+      truncated,
+      generatedAt: nowDate.toISOString(),
+      items: sliced,
+    });
+  }
+
+  async function handlePatchDailyStatus(req, res, principal, date, nowDate) {
+    const nowMs = nowDate.getTime();
+
+    // Up-front probe guard: caller must hold at least one daily-status write scope.
+    if (!principal.scopeSet.has('log_water') && !principal.scopeSet.has('mark_done')) {
+      return respondWriteError(
+        res,
+        403,
+        { error: 'forbidden', requiredScopes: ['log_water', 'mark_done'] },
+        nowMs,
+      );
+    }
+
+    if (!isValidCalendarDate(date)) {
+      return respondWriteError(res, 400, { error: 'invalid_date' }, nowMs);
+    }
+    if (!isDateWithinWriteBounds(date, principal.timezone, nowDate)) {
+      return respondWriteError(
+        res,
+        400,
+        { error: 'date_out_of_range', message: 'date must be within 730 days in the past and 1 day in the future' },
+        nowMs,
+      );
+    }
+
+    const ifMatchParsed = parseIfMatch(getHeader(req, 'if-match'));
+    if (ifMatchParsed.error) {
+      return respondWriteError(res, 400, { error: ifMatchParsed.error }, nowMs);
+    }
+
+    const parsedBody = parseJsonBody(req);
+    if (parsedBody.error) {
+      return respondWriteError(res, parsedBody.status, parsedBody.error, nowMs);
+    }
+
+    const validation = normalizeAndValidateDailyStatusPatch(parsedBody.body);
+    if (validation.error) {
+      return respondWriteError(res, 400, validation.error, nowMs);
+    }
+
+    if (!checkScopes(res, principal, validation.requiredScopes, nowMs, true)) return;
+
+    const statusId = `${principal.uid}_${date}`;
+    const statusRef = db.collection(COLLECTIONS.DAILY_STATUS).doc(statusId);
+    const profileRef = db.collection(COLLECTIONS.PROFILES).doc(principal.uid);
+    const bucketInfo = getRateLimitBucketRefs(db, principal.id, nowMs);
+    const nowTs = Timestamp.fromMillis(nowMs);
+    const input = validation.data;
+
+    const outcome = await db.runTransaction(async (tx) => {
+      // ALL reads before any writes.
+      const [statusSnap, profileSnap] = await Promise.all([
+        tx.get(statusRef),
+        tx.get(profileRef),
+      ]);
+
+      if (!statusSnap.exists) {
+        if (ifMatchParsed.value !== null) {
+          return {
+            status: 409,
+            payload: { error: 'version_conflict', currentVersion: 0 },
+            isWriteError: true,
+          };
+        }
+
+        const [minuteSnap, daySnap] = await Promise.all([
+          tx.get(bucketInfo.minuteRef),
+          tx.get(bucketInfo.dayRef),
+        ]);
+        const rl = evaluateWriteRateLimits(minuteSnap, daySnap, bucketInfo, nowMs);
+        if (!rl.allowed) {
+          return {
+            status: 429,
+            headers: { 'Retry-After': rl.retryAfterSec },
+            payload: { error: 'rate_limit_exceeded' },
+          };
+        }
+
+        const pData = profileSnap.exists ? profileSnap.data() || {} : {};
+        const profileGoal =
+          typeof pData.dailyWaterGoalOz === 'number' &&
+          Number.isFinite(pData.dailyWaterGoalOz) &&
+          pData.dailyWaterGoalOz >= 8 &&
+          pData.dailyWaterGoalOz <= 300
+            ? Math.round(pData.dailyWaterGoalOz)
+            : 64;
+
+        let initialWater = 0;
+        if (input.waterOz !== undefined) {
+          initialWater = input.waterOz;
+        } else if (input.waterDeltaOz !== undefined) {
+          initialWater = Math.max(0, Math.min(500, input.waterDeltaOz));
+        }
+
+        const storedDoc = {
+          ownerId: principal.uid,
+          date,
+          isDoneLogging: input.isDoneLogging !== undefined ? input.isDoneLogging : false,
+          waterOz: initialWater,
+          waterGoalOz: input.waterGoalOz !== undefined ? input.waterGoalOz : profileGoal,
+          source: 'muse',
+          version: 1,
+          createdAt: nowTs,
+          updatedAt: nowTs,
+        };
+        const serialized = serializeDoc(statusId, storedDoc);
+        const auditRef = db.collection(COLLECTIONS.AUDIT_LOG).doc();
+
+        tx.set(statusRef, storedDoc);
+        tx.set(auditRef, {
+          timestamp: nowTs,
+          expiresAt: Timestamp.fromMillis(nowMs + LIMITS.AUDIT_TTL_MS),
+          action: 'daily_status.create',
+          principalId: principal.id,
+          principal: principal.principal,
+          uid: principal.uid,
+          initials: principal.initials,
+          collection: COLLECTIONS.DAILY_STATUS,
+          docId: statusId,
+          before: null,
+          after: serialized,
+          changedFields: ['date', 'isDoneLogging', 'waterOz', 'waterGoalOz'],
+        });
+        applyWriteRateLimitIncrements(tx, rl, bucketInfo, Timestamp, nowMs);
+
+        return { status: 201, payload: { item: serialized } };
+      }
+
+      const existing = statusSnap.data();
+      if (existing.ownerId !== principal.uid) {
+        return { status: 404, payload: { error: 'not_found' }, isWriteError: true };
+      }
+
+      const currentVersion = normalizeVersion(existing.version);
+      if (ifMatchParsed.value !== null && ifMatchParsed.value !== currentVersion) {
+        return {
+          status: 409,
+          payload: { error: 'version_conflict', currentVersion },
+          isWriteError: true,
+        };
+      }
+
+      const candidate = {};
+      if (input.isDoneLogging !== undefined) {
+        candidate.isDoneLogging = input.isDoneLogging;
+      }
+      if (input.waterOz !== undefined) {
+        candidate.waterOz = input.waterOz;
+      } else if (input.waterDeltaOz !== undefined) {
+        const curWater = Number.isFinite(Number(existing.waterOz)) ? Number(existing.waterOz) : 0;
+        candidate.waterOz = Math.max(0, Math.min(500, Math.round(curWater + input.waterDeltaOz)));
+      }
+      if (input.waterGoalOz !== undefined) {
+        candidate.waterGoalOz = input.waterGoalOz;
+      }
+
+      const { before, after, changedFields } = computeDiff(existing, candidate);
+      if (changedFields.length === 0) {
+        return { status: 200, payload: { item: serializeDoc(statusId, existing) } };
+      }
+
+      const [minuteSnap, daySnap] = await Promise.all([
+        tx.get(bucketInfo.minuteRef),
+        tx.get(bucketInfo.dayRef),
+      ]);
+      const rl = evaluateWriteRateLimits(minuteSnap, daySnap, bucketInfo, nowMs);
+      if (!rl.allowed) {
+        return {
+          status: 429,
+          headers: { 'Retry-After': rl.retryAfterSec },
+          payload: { error: 'rate_limit_exceeded' },
+        };
+      }
+
+      const nextVersion = currentVersion + 1;
+      const updatePayload = {
+        ...after,
+        version: nextVersion,
+        updatedAt: nowTs,
+      };
+      const serialized = serializeDoc(statusId, { ...existing, ...updatePayload });
+      const auditRef = db.collection(COLLECTIONS.AUDIT_LOG).doc();
+
+      tx.update(statusRef, updatePayload);
+      tx.set(auditRef, {
+        timestamp: nowTs,
+        expiresAt: Timestamp.fromMillis(nowMs + LIMITS.AUDIT_TTL_MS),
+        action: 'daily_status.update',
+        principalId: principal.id,
+        principal: principal.principal,
+        uid: principal.uid,
+        initials: principal.initials,
+        collection: COLLECTIONS.DAILY_STATUS,
+        docId: statusId,
+        before,
+        after,
+        changedFields,
+      });
+      applyWriteRateLimitIncrements(tx, rl, bucketInfo, Timestamp, nowMs);
+
+      return { status: 200, payload: { item: serialized } };
+    });
+
+    if (outcome.isWriteError) {
+      return respondWriteError(res, outcome.status, outcome.payload, nowMs, outcome.headers);
+    }
+    return sendJson(res, outcome.status, outcome.payload, outcome.headers);
+  }
+
   return async function handleRequest(req, res) {
     res.setHeader('Cache-Control', 'no-store');
     const nowDate = nowFn();
@@ -841,6 +1454,76 @@ export function createHandler({
           requiredScope: 'manage_custom_foods',
           validator: (body, existing) => normalizeAndValidateCustomFoodPatch(body, existing),
         });
+      }
+
+      if (pathname === '/weight') {
+        if (method !== 'GET') {
+          return sendJson(res, 405, { error: 'method_not_allowed' }, { Allow: 'GET' });
+        }
+        return await handleGetWeight(res, principal, params, nowDate);
+      }
+
+      if (pathname.startsWith('/weight/')) {
+        const dateParam = pathname.slice('/weight/'.length);
+        if (dateParam.includes('/')) {
+          return sendJson(res, 404, { error: 'not_found' });
+        }
+        if (method !== 'PUT') {
+          return sendJson(res, 405, { error: 'method_not_allowed' }, { Allow: 'PUT' });
+        }
+        return await handlePutWeight(req, res, principal, dateParam, nowDate);
+      }
+
+      if (pathname === '/exercise') {
+        if (method === 'GET') {
+          return await handleGetExercise(res, principal, params, nowDate);
+        }
+        if (method === 'POST') {
+          return await handlePostCreate({
+            req,
+            res,
+            principal,
+            nowDate,
+            collectionName: COLLECTIONS.EXERCISE_ENTRIES,
+            routeKey: 'POST /exercise',
+            actionName: 'exercise.create',
+            requiredScope: 'log_exercise',
+            validator: normalizeAndValidateExerciseCreate,
+          });
+        }
+        return sendJson(res, 405, { error: 'method_not_allowed' }, { Allow: 'GET, POST' });
+      }
+
+      if (pathname.startsWith('/exercise/')) {
+        const docId = pathname.slice('/exercise/'.length);
+        if (docId.includes('/')) {
+          return sendJson(res, 404, { error: 'not_found' });
+        }
+        if (method !== 'PATCH') {
+          return sendJson(res, 405, { error: 'method_not_allowed' }, { Allow: 'PATCH' });
+        }
+        return await handlePatchDoc({
+          req,
+          res,
+          principal,
+          nowDate,
+          docId,
+          collectionName: COLLECTIONS.EXERCISE_ENTRIES,
+          actionName: 'exercise.update',
+          requiredScope: 'log_exercise',
+          validator: normalizeAndValidateExercisePatch,
+        });
+      }
+
+      if (pathname.startsWith('/daily-status/')) {
+        const dateParam = pathname.slice('/daily-status/'.length);
+        if (dateParam.includes('/')) {
+          return sendJson(res, 404, { error: 'not_found' });
+        }
+        if (method !== 'PATCH') {
+          return sendJson(res, 405, { error: 'method_not_allowed' }, { Allow: 'PATCH' });
+        }
+        return await handlePatchDailyStatus(req, res, principal, dateParam, nowDate);
       }
 
       return sendJson(res, 404, { error: 'not_found' });

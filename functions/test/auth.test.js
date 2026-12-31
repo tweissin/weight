@@ -22,10 +22,29 @@ function makeRecord(overrides = {}) {
   };
 }
 
-test('loadAndValidateTokens accepts valid Phase A record', () => {
-  const recs = loadAndValidateTokens(JSON.stringify([makeRecord()]));
-  assert.equal(recs.length, 1);
-  assert.equal(recs[0].uid, 'uid-tom-123');
+test('loadAndValidateTokens accepts valid Phase A and Phase A+B records', () => {
+  const recsA = loadAndValidateTokens(JSON.stringify([makeRecord()]));
+  assert.equal(recsA.length, 1);
+  assert.equal(recsA[0].uid, 'uid-tom-123');
+
+  const recsB = loadAndValidateTokens(
+    JSON.stringify([
+      makeRecord({
+        id: 'tom-phase-b',
+        scopes: [
+          'read',
+          'log_food',
+          'edit_food',
+          'manage_custom_foods',
+          'log_weight',
+          'log_exercise',
+          'log_water',
+          'mark_done',
+        ],
+      }),
+    ]),
+  );
+  assert.equal(recsB[0].scopes.length, 8);
 });
 
 test('loadAndValidateTokens fails closed on all invalid configurations', () => {
@@ -40,7 +59,6 @@ test('loadAndValidateTokens fails closed on all invalid configurations', () => {
     ['short hex', JSON.stringify([makeRecord({ sha256: 'deadbeef' })])],
     ['uppercase hex', JSON.stringify([makeRecord({ sha256: sha('tok').toUpperCase() })])],
     ['unknown scope', JSON.stringify([makeRecord({ scopes: ['read', 'delete_all'] })])],
-    ['reserved Phase B scope', JSON.stringify([makeRecord({ scopes: ['read', 'log_weight'] })])],
     ['duplicate scope', JSON.stringify([makeRecord({ scopes: ['read', 'read'] })])],
     ['invalid timezone', JSON.stringify([makeRecord({ timezone: 'Mars/Olympus_Mons' })])],
     ['missing uid', JSON.stringify([makeRecord({ uid: '' })])],

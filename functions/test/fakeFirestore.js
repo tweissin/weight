@@ -105,6 +105,7 @@ class FakeQuery {
       for (const f of this.filters) {
         const v = data[f.field];
         if (f.op === '==' && v !== f.value) match = false;
+        else if (f.op === '>' && !(v > f.value)) match = false;
         else if (f.op === '>=' && !(v >= f.value)) match = false;
         else if (f.op === '<=' && !(v <= f.value)) match = false;
         if (!match) break;
@@ -136,6 +137,7 @@ export class FakeFirestore {
   constructor() {
     this._collections = new Map();
     this._versions = new Map();
+    this._collectionVersions = new Map();
     this._idSeq = 1;
   }
 
@@ -153,10 +155,15 @@ export class FakeFirestore {
     return this._versions.get(path) || 0;
   }
 
+  _getCollectionVersion(col) {
+    return this._collectionVersions.get(col) || 0;
+  }
+
   _setRaw(col, id, data) {
     this._getCol(col).set(id, cloneValue(data));
     const path = `${col}/${id}`;
     this._versions.set(path, this._getVersion(path) + 1);
+    this._collectionVersions.set(col, this._getCollectionVersion(col) + 1);
   }
 
   _deleteRaw(col, id) {
@@ -164,6 +171,7 @@ export class FakeFirestore {
     if (map) map.delete(id);
     const path = `${col}/${id}`;
     this._versions.set(path, this._getVersion(path) + 1);
+    this._collectionVersions.set(col, this._getCollectionVersion(col) + 1);
   }
 
   collection(name) {
@@ -192,21 +200,28 @@ export class FakeFirestore {
     const maxAttempts = 10;
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       const readVersions = new Map();
+      const readColVersions = new Map();
       const writes = [];
       let hasWritten = false;
 
       const tx = {
-        async get(ref) {
+        async get(refOrQuery) {
           if (hasWritten) {
             throw new Error('Firestore transactions require all reads to be executed before all writes.');
           }
           // Yield to event loop so concurrent test calls interleave realistically.
           await Promise.resolve();
-          const ver = ref._db._getVersion(ref.path);
-          if (!readVersions.has(ref.path)) {
-            readVersions.set(ref.path, ver);
+          if (refOrQuery instanceof FakeQuery) {
+            if (!readColVersions.has(refOrQuery.collectionName)) {
+              readColVersions.set(refOrQuery.collectionName, refOrQuery._db._getCollectionVersion(refOrQuery.collectionName));
+            }
+            return refOrQuery.get();
           }
-          return new FakeDocSnapshot(ref.id, ref._db._getRaw(ref.collectionName, ref.id));
+          const ver = refOrQuery._db._getVersion(refOrQuery.path);
+          if (!readVersions.has(refOrQuery.path)) {
+            readVersions.set(refOrQuery.path, ver);
+          }
+          return new FakeDocSnapshot(refOrQuery.id, refOrQuery._db._getRaw(refOrQuery.collectionName, refOrQuery.id));
         },
         set(ref, data) {
           hasWritten = true;
@@ -226,6 +241,14 @@ export class FakeFirestore {
         if (this._getVersion(path) !== expectedVer) {
           conflicted = true;
           break;
+        }
+      }
+      if (!conflicted) {
+        for (const [col, expectedColVer] of readColVersions.entries()) {
+          if (this._getCollectionVersion(col) !== expectedColVer) {
+            conflicted = true;
+            break;
+          }
         }
       }
       if (conflicted) {

@@ -18,7 +18,12 @@ Consolidated view of shipped milestones, queued next phases, and key technical d
   - Design doc + review amendments + `gcloud` operator runbook ([`docs/muse-weight-api.md`](muse-weight-api.md))
   - Hardened `firestore.rules` (server-only internal collections denied; optional `version` & immutable `source` added; `shopping_*` preserved verbatim; audited `4/5` independently on `weight_*`)
   - Composite `(ownerId ASC, date ASC)` indexes on `weight_food_entries` and `weight_exercise_entries`; TTL policies on `weight_audit_log`, `weight_idempotency`, and `weight_rate_limits`
-  - Live `museWeightApi` Cloud Function v2 (`GET /summary`, `GET/POST/PATCH /foods`, `GET/POST/PATCH /custom-foods`), 19/19 tests passing including cross-runtime `GET /summary` parity, end-to-end Muse voice/chat logging verified
+  - Live `museWeightApi` Cloud Function v2 (`GET /summary`, `GET/POST/PATCH /foods`, `GET/POST/PATCH /custom-foods`), end-to-end Muse voice/chat logging verified
+- **Muse Weight & Food Tracker Write API — Phase B (PR #10, code/rules deployed; secret v2 scope flip pending):**
+  - New endpoints: `GET /weight`, `PUT /weight/:date` (10-year backfill + latest-date profile & budget sync), `GET/POST/PATCH /exercise`, `PATCH /daily-status/:date` (water & Done Logging)
+  - Optional `version` + immutable `source` parity on `weight_exercise_entries`, `weight_entries`, and `weight_daily_status` (rules re-audited `4/5` independently on `weight_*`, `shopping_*` preserved verbatim, `weight_entries` composite index created)
+  - 23/23 tests passing including cross-runtime `GET /summary` and budget calculation parity
+  - Reverse sync recipes added for Apple Health → Calora weight & Apple Watch workouts ([`docs/apple-health-ios-shortcut.md`](apple-health-ios-shortcut.md#7-reverse-sync-recipes-apple-health--calora))
 - **Calora → Apple Health Sync (iOS Shortcuts):**
   - Automated daily 8:00 AM Personal Automation syncing yesterday's completed `budget.foodCalories` into Apple Health (`Dietary Energy`) with duplicate guard ([`docs/apple-health-ios-shortcut.md`](apple-health-ios-shortcut.md))
 
@@ -36,15 +41,13 @@ Consolidated view of shipped milestones, queued next phases, and key technical d
 - **Calora Phase 4 — Barcode & Online Food Search:**
   - Barcode/UPC camera and manual scanner backed by Open Food Facts
   - Searchable online food database
-- **Muse API Phase B & Apple Health → Calora:**
-  - New endpoints: `PUT /weight/:date`, `POST /exercise`, `PATCH /daily-status/:date`
-  - Enable reserved Phase B scopes (`log_weight`, `log_exercise`, `log_water`, `mark_done`) in `MUSE_WEIGHT_API_TOKENS`
-  - Reverse iOS Shortcuts syncing smart-scale weigh-ins and Apple Watch workouts from Apple Health into Calora
 - **Muse API Phase C — Additional Household Member Rollout:**
   - Onboard additional household users with their own Firebase Auth `uid`, `firestore.rules` allowlist entry, profile doc, and isolated `MUSE_WEIGHT_API_TOKENS` record (`ownerId === principal.uid`, zero API code changes)
 - **Maintenance & Polish Backlog:**
   - Optional custom `/weight/` iOS Home Screen icon set (with cache-busting query strings in `index.html`) so `/weight/` stands out from `/shopping` and `/finance`
-  - Tighten browser `version` update check in `firestore.rules` from `>=` to exact `+1` once all active clients run v3+
+  - Tighten browser `version` update check in `firestore.rules` from `>=` to exact `+1` once all active clients run v4+
+  - Restrict unused `allow delete` on `weight_daily_status` if browser deletion is not needed
+  - Sync `firebase-blueprint.json` numeric types (`integer`) and `version` max (`1000000000`) with enforced `firestore.rules`
   - Upgrade GitHub Actions workflow actions (`actions/checkout`, `actions/setup-node`, `aws-actions/configure-aws-credentials`) off Node.js 20 when newer major versions are adopted
 
 ---

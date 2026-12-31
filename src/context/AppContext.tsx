@@ -556,6 +556,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
           durationMin: Math.round(clampNumber(input.durationMin, 1, 1440)),
           caloriesBurned: Math.round(clampNumber(input.caloriesBurned, 0, 10000)),
           intensity: input.intensity,
+          version: 1,
+          source: 'web',
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -599,23 +601,33 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const ok = await withLock(`weight_${entryId}`, async () => {
         try {
           const ref = doc(db, 'weight_entries', entryId);
-          const snap = await getDoc(ref);
-          if (snap.exists()) {
-            await updateDoc(ref, {
-              weightLbs: cleanWeight,
-              note: cleanNote,
-              updatedAt: serverTimestamp(),
-            });
-          } else {
-            await setDoc(ref, {
-              ownerId: uid,
-              date,
-              weightLbs: cleanWeight,
-              note: cleanNote,
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
-          }
+          await runTransaction(db, async (tx) => {
+            const snap = await tx.get(ref);
+            if (snap.exists()) {
+              const cur = snap.data() as { version?: unknown };
+              const curVer =
+                typeof cur.version === 'number' && Number.isInteger(cur.version) && cur.version >= 1
+                  ? cur.version
+                  : 1;
+              tx.update(ref, {
+                weightLbs: cleanWeight,
+                note: cleanNote,
+                version: curVer + 1,
+                updatedAt: serverTimestamp(),
+              });
+            } else {
+              tx.set(ref, {
+                ownerId: uid,
+                date,
+                weightLbs: cleanWeight,
+                note: cleanNote,
+                version: 1,
+                source: 'web',
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+            }
+          });
 
           // Update profile current weight if this weigh-in is the latest date and profile exists
           const maxExistingDate = weightEntries.reduce((max, e) => (e.date > max ? e.date : max), '');
@@ -683,23 +695,33 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const ok = await withLock(`status_${statusId}`, async () => {
         try {
           const ref = doc(db, 'weight_daily_status', statusId);
-          const snap = await getDoc(ref);
-          if (snap.exists()) {
-            await updateDoc(ref, {
-              isDoneLogging: Boolean(nextValue),
-              updatedAt: serverTimestamp(),
-            });
-          } else {
-            await setDoc(ref, {
-              ownerId: uid,
-              date,
-              isDoneLogging: Boolean(nextValue),
-              waterOz: 0,
-              waterGoalOz: Math.round(clampNumber(profile.dailyWaterGoalOz, 8, 300)),
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
-          }
+          await runTransaction(db, async (tx) => {
+            const snap = await tx.get(ref);
+            if (snap.exists()) {
+              const cur = snap.data() as { version?: unknown };
+              const curVer =
+                typeof cur.version === 'number' && Number.isInteger(cur.version) && cur.version >= 1
+                  ? cur.version
+                  : 1;
+              tx.update(ref, {
+                isDoneLogging: Boolean(nextValue),
+                version: curVer + 1,
+                updatedAt: serverTimestamp(),
+              });
+            } else {
+              tx.set(ref, {
+                ownerId: uid,
+                date,
+                isDoneLogging: Boolean(nextValue),
+                waterOz: 0,
+                waterGoalOz: Math.round(clampNumber(profile.dailyWaterGoalOz, 8, 300)),
+                version: 1,
+                source: 'web',
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+            }
+          });
           setErrorBanner(null);
           return true;
         } catch (err) {
@@ -722,25 +744,35 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const ok = await withLock(`status_${statusId}`, async () => {
         try {
           const ref = doc(db, 'weight_daily_status', statusId);
-          const snap = await getDoc(ref);
-          if (snap.exists()) {
-            const cur = Number(snap.data().waterOz || 0);
-            await updateDoc(ref, {
-              waterOz: Math.round(clampNumber(cur + deltaOz, 0, 500)),
-              waterGoalOz: Math.round(clampNumber(profile.dailyWaterGoalOz, 8, 300)),
-              updatedAt: serverTimestamp(),
-            });
-          } else {
-            await setDoc(ref, {
-              ownerId: uid,
-              date,
-              isDoneLogging: false,
-              waterOz: Math.round(clampNumber(deltaOz, 0, 500)),
-              waterGoalOz: Math.round(clampNumber(profile.dailyWaterGoalOz, 8, 300)),
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
-          }
+          await runTransaction(db, async (tx) => {
+            const snap = await tx.get(ref);
+            if (snap.exists()) {
+              const curData = snap.data() as { waterOz?: unknown; version?: unknown };
+              const cur = Number(curData.waterOz || 0);
+              const curVer =
+                typeof curData.version === 'number' && Number.isInteger(curData.version) && curData.version >= 1
+                  ? curData.version
+                  : 1;
+              tx.update(ref, {
+                waterOz: Math.round(clampNumber(cur + deltaOz, 0, 500)),
+                waterGoalOz: Math.round(clampNumber(profile.dailyWaterGoalOz, 8, 300)),
+                version: curVer + 1,
+                updatedAt: serverTimestamp(),
+              });
+            } else {
+              tx.set(ref, {
+                ownerId: uid,
+                date,
+                isDoneLogging: false,
+                waterOz: Math.round(clampNumber(deltaOz, 0, 500)),
+                waterGoalOz: Math.round(clampNumber(profile.dailyWaterGoalOz, 8, 300)),
+                version: 1,
+                source: 'web',
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+            }
+          });
           setErrorBanner(null);
           return true;
         } catch (err) {

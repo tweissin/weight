@@ -132,6 +132,71 @@ To run the Shortcut automatically every morning:
 | `nutrients.fiberG` | Dietary Fiber | `g` |
 | `nutrients.sodiumMg` | Sodium | `mg` |
 
-### Reverse Sync: Apple Health → Calora (Queued for Muse API Phase B)
+### Reverse Sync: Apple Health → Calora (Muse API Phase B)
 
-Once [Muse API Phase B](roadmap.md#2-upcoming--queued-workstreams) ships (`PUT /weight/:date`, `POST /exercise`, `PATCH /daily-status/:date`), additional iOS Shortcuts can read **Weight** (from a smart scale) and **Workouts** (from Apple Watch) out of Apple Health and push them into Calora automatically.
+With [Muse API Phase B](muse-weight-api.md#9-phase-b--expanded-tracking-implemented-2026-12-30) live (once your token includes `log_weight` and `log_exercise` in `MUSE_WEIGHT_API_TOKENS`), use the two Shortcuts below to pull smart-scale weigh-ins and Apple Watch workouts from Apple Health into Calora.
+
+---
+
+## 7. Reverse Sync Recipes: Apple Health → Calora
+
+### Prerequisites
+
+1. Token in `MUSE_WEIGHT_API_TOKENS` with scopes `log_weight` (for Weight) and `log_exercise` (for Workouts). Keep raw tokens exclusively inside each Shortcut's `Authorization` header.
+2. Apple Health **Read** access for Shortcuts (**Settings → Health → Data Access & Devices → Shortcuts → Weight** and **Workouts**).
+
+### 7A. Weight Sync (`Sync Apple Health Weight To Calora`)
+
+Uses `PUT /weight/<yyyy-MM-dd>` (idempotent upsert per calendar day; accepts up to **3,650 days / ~10 years** of past history and only updates your profile's `currentWeightLbs` + budget if the date is your newest weigh-in).
+
+1. **Find Health Samples**
+   - Type: **`Weight`**
+   - Filter: **Start Date** is in the last **`7` `days`** *(for a one-time historical backfill, temporarily widen this to the last `3650` `days` or choose a specific Start Date, run once, then change it back to `7` `days`)*
+   - Unit: **`lb`** *(or `kg` and send `weightKg` below)*
+   - Sort by: **Start Date** → **Oldest First** *(so if multiple weigh-ins exist on one day, the latest reading wins — or use **Latest First** and guard with a per-date variable)*
+2. **Repeat with Each** (`Health Samples`)
+   1. **Format Date** → `Repeat Item`'s **Start Date** | Date Format: `Custom` | Format String: **`yyyy-MM-dd`** *(outputs `Formatted Date`)*
+   2. **Get Contents of URL**
+      - URL: `https://us-central1-shopping-list-c3ab2.cloudfunctions.net/museWeightApi/weight/[Formatted Date]`
+      - Method: **`PUT`**
+      - Headers:
+        - `Authorization`: **`Bearer <YOUR_TOKEN>`**
+        - `Content-Type`: **`application/json`**
+      - Request Body: **`JSON`**
+        - `weightLbs` (**Number**): **`Repeat Item`** *(Value in `lb`; or use key `weightKg` if Health unit is `kg`)*
+        - `note` (**Text**, optional): **`Apple Health`**
+3. **End Repeat**
+
+*Schedule:* **Shortcuts → Automation → `+` → Time of Day** (`8:05 AM`, **Daily**, **Run Immediately**) → **Run Shortcut** (`Sync Apple Health Weight To Calora`). Because `PUT /weight/:date` is a no-op when the weight and note match what's already stored, re-running over the last 7 days will not bump `version`, write duplicate entries, or consume daily write quota.
+
+*Rate-limit note for large backfills:* Write limits are **30 writes/minute** and **200 writes/day** per token. If backfilling more than 200 historical weigh-in days, backfill in chunks (for example, 6 months at a time across a couple of days).
+
+### 7B. Apple Watch Workouts Sync (`Sync Apple Health Workouts To Calora`)
+
+Uses `POST /exercise` with a deterministic `Idempotency-Key` per workout (re-running the Shortcut over the last 2 days safely replays already-synced workouts without creating duplicates).
+
+1. **Find Health Samples / Find Workouts**
+   - Type: **`Workouts`** (or filter **Start Date** is in the last **`2` `days`**)
+   - Sort by: **Start Date** → **Oldest First**
+2. **Repeat with Each** (`Workouts`)
+   1. **Format Date** → `Repeat Item`'s **Start Date** | Custom Format: **`yyyy-MM-dd`** *(outputs `Workout Date`)*
+   2. **Format Date** → `Repeat Item`'s **Start Date** | Custom Format: **`yyyyMMddHHmmss`** *(outputs `Key Stamp` — unique per workout start time)*
+   3. **Text** → `ah-workout-[Key Stamp]` *(outputs `Idempotency Key`)*
+   4. **Get Contents of URL**
+      - URL: `https://us-central1-shopping-list-c3ab2.cloudfunctions.net/museWeightApi/exercise`
+      - Method: **`POST`**
+      - Headers:
+        - `Authorization`: **`Bearer <YOUR_TOKEN>`**
+        - `Content-Type`: **`application/json`**
+        - `Idempotency-Key`: **`[Idempotency Key]`**
+      - Request Body: **`JSON`**
+        - `date` (**Text**): **`[Workout Date]`**
+        - `name` (**Text**): **`Repeat Item`'s Name / Workout Type**
+        - `category` (**Text**): **`cardio`** *(allowed: `cardio`, `strength`, `flexibility`, `sports`, `other`)*
+        - `durationMin` (**Number**): **`Repeat Item`'s Duration** *(in minutes; rounded to integer `1..1440`)*
+        - `caloriesBurned` (**Number**): **`Repeat Item`'s Calories / Active Energy** *(in `kcal`; rounded to integer `0..10000`)*
+        - `intensity` (**Text**): **`moderate`** *(allowed: `light`, `moderate`, `vigorous`)*
+3. **End Repeat**
+
+*Schedule:* **Shortcuts → Automation → `+` → Time of Day** (`8:10 AM`, **Daily**, **Run Immediately**) → **Run Shortcut** (`Sync Apple Health Workouts To Calora`).
+

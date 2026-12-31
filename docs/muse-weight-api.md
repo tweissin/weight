@@ -2,7 +2,7 @@
 
 Design document for adding authenticated read/write food-logging access (`GET /summary`, `GET /foods`, `POST /foods`, `PATCH /foods/:id`, `GET /custom-foods`, `POST /custom-foods`, `PATCH /custom-foods/:id`) so Muse can record foods eaten via chat/voice, using per-person `uid`-bound scoped bearer tokens, optimistic concurrency, idempotency, rate limiting, and atomic audit logging.
 
-- **Status:** Complete & live (2026-12-29) — Phase A (Phases 0, 1, 2, and 3: rules/indexes, infra/secret/TTLs, `museWeightApi` deployed live with 19/19 tests passing, web client PR #5 merged & live on AWS, and end-to-end Muse voice/chat integration verified) complete; Phase B and Phase C deferred
+- **Status:** Phase A complete & live (2026-12-29); Phase B implemented & deployed (2026-12-30, revision `museweightapi-00002-xuj`, ruleset `21d929ab-d1a1-4b29-927c-fabdbb9c4122`, pending `MUSE_WEIGHT_API_TOKENS:2` scope flip); Phase C deferred
 - **Related:** [README](../README.md) | [Architecture](architecture.md) | [Apple Health iOS Shortcut](apple-health-ios-shortcut.md) | [Roadmap](roadmap.md) | [Firestore Data Blueprint](../firebase-blueprint.json) | [Firestore Security Rules](../firestore.rules)
 - **Scope decision:** Build and prove Phase A food logging + the `uid`-bound scoped token model with Tom's Muse first. Revisit Phase B (exercise, weigh-ins, water/done logging) and Phase C (Kathy's isolated account) only after Phase A is proven live.
 
@@ -360,13 +360,58 @@ Applied on `POST` and `PATCH` before computing `requestHash` and diffs:
 
 ---
 
-## 9. Deferred Scope — Phase B & Phase C
+## 9. Phase B — Expanded Tracking (Implemented 2026-12-30)
 
-- **Phase B — Expanded Tracking (deferred until Phase A is proven live):**
-  - Exercise logging (`weight_exercise_entries`, scope: `log_exercise`)
-  - Daily weigh-ins (`weight_entries/{uid}_{YYYY-MM-DD}`, scope: `log_weight`, updating `weight_profiles.currentWeightLbs` and recalculated budget when not custom-overridden — matching `AppContext.logWeight`)
-  - Water intake & Done Logging (`weight_daily_status/{uid}_{YYYY-MM-DD}`, scopes: `log_water`, `mark_done`)
-  - Support for Calora Phase 2 multi-unit servings, Recipes, and Saved Meals
+Phase B is implemented in `functions/`, audited in `firestore.rules` (`4/5` independently on `weight_*`, `shopping_*` preserved verbatim, ruleset `21d929ab-d1a1-4b29-927c-fabdbb9c4122`), and deployed backward-compatibly pinned to `MUSE_WEIGHT_API_TOKENS:1`. Enable Phase B access by adding a new secret version `2` with the 4 Phase B scopes (`log_weight`, `log_exercise`, `log_water`, `mark_done`) and redeploying pinned to `:2`.
+
+### Phase B Scopes
+
+- `log_weight` — `PUT /weight/:date`
+- `log_exercise` — `POST /exercise`, `PATCH /exercise/:id`
+- `log_water` — `PATCH /daily-status/:date` (`waterOz`, `waterDeltaOz`, `waterGoalOz`)
+- `mark_done` — `PATCH /daily-status/:date` (`isDoneLogging`)
+- Read routes (`GET /weight`, `GET /exercise`) require `read`.
+
+### Phase B Endpoints
+
+| Method & Path | Scope | Rules & Behavior |
+| --- | --- | --- |
+| `GET /weight` | `read` | Supports `date` \| `days` (`1..3650`, default `30`) \| `from`+`to` (max `3650` days), `limit` (`1..500`, default `200`). Queries `weight_entries` (`(ownerId ASC, date ASC)` index, scan cap `2000`), sorts `date` descending before slicing, returns `{ from, to, count, truncated, generatedAt, items }`. |
+| `PUT /weight/:date` | `log_weight` | Upserts `weight_entries/{uid}_{date}` within `-3650..+1` days relative to `principal.timezone` (10-year Apple Health backfill). Body accepts `note` (`0..200` chars, optional; omitted preserves existing note on update) and **exactly one** of `weightLbs` or `weightKg` (converted via `/ 0.45359237`, rounded to 1 decimal, post-rounding bound `50..1000` lbs). Optional `If-Match` (`409 currentVersion: 0` if missing). True no-ops return `200` without bumping `version`, writing an audit entry, or consuming quota. When the profile exists and no newer weigh-in exists (`date` is latest), transactionally updates `weight_profiles.currentWeightLbs` and recalculates `dailyCalorieBudget` unless `customBudgetOverride === true` (returns `profileUpdated: true \| false`). Audit actions: `weight.create` / `weight.update`. |
+| `GET /exercise` | `read` | Supports `date` \| `days` (`1..90`, default `1`) \| `from`+`to` (max `90` days), optional `category` (`cardio` \| `strength` \| `flexibility` \| `sports` \| `other`), `limit` (`1..500`, default `200`). Scan cap `2000`; sorts `date` DESC, `createdAt` ASC, `name` ASC. |
+| `POST /exercise` | `log_exercise` | Requires `Idempotency-Key`. Required: `date` (`-730..+1` days), `name` (`1..100` chars, safe capitalization), `durationMin` (accept-and-round int `1..1440`), `caloriesBurned` (accept-and-round int `0..10000`). Defaults: `category: "cardio"`, `intensity: "moderate"`. Audit action: `exercise.create`. |
+| `PATCH /exercise/:id` | `log_exercise` | Optional `If-Match`, strict owner check (`404` on missing/cross-user), no-op detection. Audit action: `exercise.update`. |
+| `PATCH /daily-status/:date` | `log_water` / `mark_done` | Upserts `weight_daily_status/{uid}_{date}` within `-730..+1` days. Up-front probe requires at least one of `log_water` or `mark_done`, then checks exact per-field scopes. Allowed fields: `isDoneLogging` (bool), `waterOz` (int `0..500`), `waterDeltaOz` (rounded int `-500..500`, mutually exclusive with `waterOz`, clamped `0..500` atomically inside transaction), `waterGoalOz` (int `8..300`, defaults to profile goal or `64` on create). Optional `If-Match`, no-op detection. Audit actions: `daily_status.create` / `daily_status.update`. |
+
+*All unsupported methods (including `DELETE`) return `405 Method Not Allowed` with an accurate `Allow` header.*
+
+### Enabling Phase B Scopes (`MUSE_WEIGHT_API_TOKENS` v2)
+
+Keep your existing raw token unchanged (so Muse and your existing calorie Shortcut keep working with zero edits) by reusing its SHA-256 hash and adding the 4 Phase B scopes:
+
+```bash
+# In Cloud Shell (never commit tokens.json or print raw tokens)
+# Build tokens-v2.json with your existing entry's id/principal/label/uid/initials/timezone/sha256
+# plus scopes:
+#   ["read","log_food","edit_food","manage_custom_foods","log_weight","log_exercise","log_water","mark_done"]
+
+gcloud secrets versions add MUSE_WEIGHT_API_TOKENS \
+  --project="shopping-list-c3ab2" \
+  --data-file=/tmp/tokens-v2.json \
+  --quiet
+
+CLOUDSDK_CORE_INTERACTIVE_UX_STYLE=OFF gcloud functions deploy museWeightApi \
+  --gen2 \
+  --project="shopping-list-c3ab2" \
+  --region="us-central1" \
+  --set-secrets="MUSE_WEIGHT_API_TOKENS=MUSE_WEIGHT_API_TOKENS:2" \
+  --quiet
+
+rm -f /tmp/tokens-v2.json
+```
+
+### Deferred Scope — Phase C (Kathy's Access)
+
 - **Phase C — Kathy's Access (deferred):**
   - Add a second principal record in `MUSE_WEIGHT_API_TOKENS` with Kathy's Firebase Auth `uid`, `initials`, `timezone`, and desired scopes. Zero **API** code changes are needed, and data is strictly isolated by `ownerId === principal.uid`.
   - Operational prerequisites for Kathy's account: a Firebase Auth account in `shopping-list-c3ab2`, an allowlist entry in `firestore.rules` (already present), and saving her Plan in Calora to create `weight_profiles/{kathyUid}` (otherwise `GET /summary` falls back to `DEFAULT_PROFILE` targets).
