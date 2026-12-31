@@ -99,6 +99,8 @@ export interface ExerciseEntry {
   durationMin: number;
   caloriesBurned: number;
   intensity: ExerciseIntensity;
+  version?: number;
+  source?: EntrySource;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -118,6 +120,8 @@ export interface WeightLogEntry {
   date: string;
   weightLbs: number;
   note: string;
+  version?: number;
+  source?: EntrySource;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -129,6 +133,8 @@ export interface DailyStatus {
   isDoneLogging: boolean;
   waterOz: number;
   waterGoalOz: number;
+  version?: number;
+  source?: EntrySource;
   createdAt?: unknown;
   updatedAt?: unknown;
 }

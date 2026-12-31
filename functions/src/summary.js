@@ -210,3 +210,49 @@ export function buildDailySummary({
 
   return { summary, warnings };
 }
+
+const ACTIVITY_MULTIPLIERS = Object.freeze({
+  sedentary: 1.2,
+  light: 1.375,
+  moderate: 1.55,
+  active: 1.725,
+  very_active: 1.9,
+});
+
+/**
+ * Mirrors src/utils/calculations.ts calculateBMR / calculateTDEE / calculateRecommendedBudget.
+ * Returns null if any required profile field is missing or out of bounds so malformed profiles
+ * never corrupt dailyCalorieBudget.
+ */
+export function calculateRecommendedBudgetFromProfile(profileData, nextWeightLbs) {
+  if (!profileData || typeof profileData !== 'object') return null;
+  if (typeof nextWeightLbs !== 'number' || !Number.isFinite(nextWeightLbs) || nextWeightLbs < 50 || nextWeightLbs > 1000) {
+    return null;
+  }
+  const { heightCm, age, sex, activityLevel, weeklyPaceLbs } = profileData;
+  if (typeof heightCm !== 'number' || !Number.isFinite(heightCm) || heightCm < 90 || heightCm > 260) {
+    return null;
+  }
+  if (typeof age !== 'number' || !Number.isFinite(age) || age < 13 || age > 120) {
+    return null;
+  }
+  if (sex !== 'male' && sex !== 'female' && sex !== 'other') {
+    return null;
+  }
+  const multiplier = ACTIVITY_MULTIPLIERS[activityLevel];
+  if (typeof multiplier !== 'number') {
+    return null;
+  }
+  if (typeof weeklyPaceLbs !== 'number' || !Number.isFinite(weeklyPaceLbs) || weeklyPaceLbs < -2 || weeklyPaceLbs > 2) {
+    return null;
+  }
+
+  const weightKg = nextWeightLbs * 0.45359237;
+  const base = 10 * weightKg + 6.25 * heightCm - 5 * age;
+  const bmr = sex === 'male' ? Math.round(base + 5) : sex === 'female' ? Math.round(base - 161) : Math.round(base - 78);
+  const tdee = Math.round(bmr * multiplier);
+  const raw = Math.round(tdee + weeklyPaceLbs * 500);
+  const floor = sex === 'male' ? 1500 : sex === 'female' ? 1200 : 1350;
+  const recommended = Math.min(8000, Math.max(floor, raw));
+  return Math.min(8000, Math.max(1000, Math.round(recommended)));
+}

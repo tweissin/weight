@@ -1,9 +1,11 @@
 import crypto from 'node:crypto';
-import { FOOD_CATEGORIES, MEAL_ORDER } from './constants.js';
+import { EXERCISE_CATEGORIES, EXERCISE_INTENSITIES, FOOD_CATEGORIES, LIMITS, MEAL_ORDER } from './constants.js';
 import { isDateWithinWriteBounds, isValidCalendarDate } from './dates.js';
 
 const MEAL_SET = new Set(MEAL_ORDER);
 const CATEGORY_SET = new Set(FOOD_CATEGORIES);
+const EXERCISE_CATEGORY_SET = new Set(EXERCISE_CATEGORIES);
+const EXERCISE_INTENSITY_SET = new Set(EXERCISE_INTENSITIES);
 
 const FOOD_ALLOWED_KEYS = new Set([
   'date',
@@ -36,6 +38,24 @@ const CUSTOM_FOOD_ALLOWED_KEYS = new Set([
   'sodiumMg',
   'fiberG',
   'isFavorite',
+]);
+
+const WEIGHT_ALLOWED_KEYS = new Set(['weightLbs', 'weightKg', 'note']);
+
+const EXERCISE_ALLOWED_KEYS = new Set([
+  'date',
+  'name',
+  'category',
+  'durationMin',
+  'caloriesBurned',
+  'intensity',
+]);
+
+const DAILY_STATUS_ALLOWED_KEYS = new Set([
+  'isDoneLogging',
+  'waterOz',
+  'waterDeltaOz',
+  'waterGoalOz',
 ]);
 
 export function sha256Hex(input) {
@@ -508,4 +528,226 @@ export function computeDiff(existing, updates) {
     }
   }
   return { before, after, changedFields };
+}
+
+function parseSignedInt(value, field, minVal, maxVal) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return { error: 'invalid_field', field, message: `${field} must be a finite number` };
+  }
+  const rounded = Math.round(value);
+  if (rounded < minVal || rounded > maxVal) {
+    return {
+      error: 'out_of_range',
+      field,
+      message: `${field} must be between ${minVal} and ${maxVal} after rounding`,
+    };
+  }
+  return { value: rounded };
+}
+
+export function normalizeAndValidateWeightPut(body) {
+  const objErr = checkPlainObjectAndKeys(body, WEIGHT_ALLOWED_KEYS);
+  if (objErr) return { error: objErr };
+
+  const hasLbs = body.weightLbs !== undefined;
+  const hasKg = body.weightKg !== undefined;
+  if (!hasLbs && !hasKg) {
+    return { error: { error: 'missing_field', field: 'weightLbs' } };
+  }
+  if (hasLbs && hasKg) {
+    return { error: { error: 'conflicting_fields', fields: ['weightLbs', 'weightKg'] } };
+  }
+
+  let rawLbs;
+  const fieldName = hasLbs ? 'weightLbs' : 'weightKg';
+  const rawVal = hasLbs ? body.weightLbs : body.weightKg;
+  if (typeof rawVal !== 'number' || !Number.isFinite(rawVal) || rawVal < 0) {
+    return { error: { error: 'invalid_field', field: fieldName, message: `${fieldName} must be a non-negative finite number` } };
+  }
+  rawLbs = hasLbs ? rawVal : rawVal / 0.45359237;
+
+  const weightLbs = roundTo(rawLbs, 1);
+  if (weightLbs < 50 || weightLbs > 1000) {
+    return {
+      error: {
+        error: 'out_of_range',
+        field: fieldName,
+        message: 'weightLbs must be between 50 and 1000 after rounding',
+      },
+    };
+  }
+
+  const data = { weightLbs };
+  if (body.note !== undefined) {
+    const noteRes = parseStringField(body.note, 'note', 0, 200);
+    if (noteRes.error) return { error: noteRes };
+    data.note = noteRes.value;
+  }
+
+  return { data };
+}
+
+export function normalizeAndValidateExerciseCreate(body, timeZone, nowDate = new Date()) {
+  const objErr = checkPlainObjectAndKeys(body, EXERCISE_ALLOWED_KEYS);
+  if (objErr) return { error: objErr };
+
+  if (body.date === undefined) return { error: { error: 'missing_field', field: 'date' } };
+  if (body.name === undefined) return { error: { error: 'missing_field', field: 'name' } };
+  if (body.durationMin === undefined) return { error: { error: 'missing_field', field: 'durationMin' } };
+  if (body.caloriesBurned === undefined) return { error: { error: 'missing_field', field: 'caloriesBurned' } };
+
+  const dateRes = validateAndNormalizeDate(body.date, timeZone, nowDate);
+  if (dateRes.error) return { error: dateRes };
+
+  const nameRes = parseStringField(body.name, 'name', 1, 100, (s) => normalizeNameWithBrand(s, ''));
+  if (nameRes.error) return { error: nameRes };
+
+  let category = 'cardio';
+  if (body.category !== undefined) {
+    if (typeof body.category !== 'string') {
+      return { error: { error: 'invalid_field', field: 'category' } };
+    }
+    const c = collapseSpaces(body.category).toLowerCase();
+    if (!EXERCISE_CATEGORY_SET.has(c)) {
+      return { error: { error: 'invalid_field', field: 'category', message: 'Invalid exercise category' } };
+    }
+    category = c;
+  }
+
+  let intensity = 'moderate';
+  if (body.intensity !== undefined) {
+    if (typeof body.intensity !== 'string') {
+      return { error: { error: 'invalid_field', field: 'intensity' } };
+    }
+    const i = collapseSpaces(body.intensity).toLowerCase();
+    if (!EXERCISE_INTENSITY_SET.has(i)) {
+      return { error: { error: 'invalid_field', field: 'intensity', message: 'Invalid exercise intensity' } };
+    }
+    intensity = i;
+  }
+
+  const durRes = parseNonNegNumber(body.durationMin, 'durationMin', 0, 1, 1440);
+  if (durRes.error) return { error: durRes };
+
+  const calRes = parseNonNegNumber(body.caloriesBurned, 'caloriesBurned', 0, 0, 10000);
+  if (calRes.error) return { error: calRes };
+
+  return {
+    data: {
+      date: dateRes.value,
+      name: nameRes.value,
+      category,
+      durationMin: durRes.value,
+      caloriesBurned: calRes.value,
+      intensity,
+    },
+  };
+}
+
+export function normalizeAndValidateExercisePatch(body, existing, timeZone, nowDate = new Date()) {
+  void existing;
+  const objErr = checkPlainObjectAndKeys(body, EXERCISE_ALLOWED_KEYS);
+  if (objErr) return { error: objErr };
+
+  if (Object.keys(body).length === 0) {
+    return { error: { error: 'empty_patch', message: 'At least one allowed field is required' } };
+  }
+
+  const updates = {};
+
+  if (body.date !== undefined) {
+    const r = validateAndNormalizeDate(body.date, timeZone, nowDate);
+    if (r.error) return { error: r };
+    updates.date = r.value;
+  }
+  if (body.name !== undefined) {
+    const r = parseStringField(body.name, 'name', 1, 100, (s) => normalizeNameWithBrand(s, ''));
+    if (r.error) return { error: r };
+    updates.name = r.value;
+  }
+  if (body.category !== undefined) {
+    if (typeof body.category !== 'string') {
+      return { error: { error: 'invalid_field', field: 'category' } };
+    }
+    const c = collapseSpaces(body.category).toLowerCase();
+    if (!EXERCISE_CATEGORY_SET.has(c)) {
+      return { error: { error: 'invalid_field', field: 'category', message: 'Invalid exercise category' } };
+    }
+    updates.category = c;
+  }
+  if (body.intensity !== undefined) {
+    if (typeof body.intensity !== 'string') {
+      return { error: { error: 'invalid_field', field: 'intensity' } };
+    }
+    const i = collapseSpaces(body.intensity).toLowerCase();
+    if (!EXERCISE_INTENSITY_SET.has(i)) {
+      return { error: { error: 'invalid_field', field: 'intensity', message: 'Invalid exercise intensity' } };
+    }
+    updates.intensity = i;
+  }
+  if (body.durationMin !== undefined) {
+    const r = parseNonNegNumber(body.durationMin, 'durationMin', 0, 1, 1440);
+    if (r.error) return { error: r };
+    updates.durationMin = r.value;
+  }
+  if (body.caloriesBurned !== undefined) {
+    const r = parseNonNegNumber(body.caloriesBurned, 'caloriesBurned', 0, 0, 10000);
+    if (r.error) return { error: r };
+    updates.caloriesBurned = r.value;
+  }
+
+  return { updates };
+}
+
+export function normalizeAndValidateDailyStatusPatch(body) {
+  const objErr = checkPlainObjectAndKeys(body, DAILY_STATUS_ALLOWED_KEYS);
+  if (objErr) return { error: objErr };
+
+  if (Object.keys(body).length === 0) {
+    return { error: { error: 'empty_patch', message: 'At least one allowed field is required' } };
+  }
+
+  if (body.waterOz !== undefined && body.waterDeltaOz !== undefined) {
+    return { error: { error: 'conflicting_fields', fields: ['waterOz', 'waterDeltaOz'] } };
+  }
+
+  const data = {};
+  const requiredScopes = [];
+
+  if (body.isDoneLogging !== undefined) {
+    if (typeof body.isDoneLogging !== 'boolean') {
+      return { error: { error: 'invalid_field', field: 'isDoneLogging', message: 'isDoneLogging must be a boolean' } };
+    }
+    data.isDoneLogging = body.isDoneLogging;
+    requiredScopes.push('mark_done');
+  }
+
+  let touchesWater = false;
+  if (body.waterOz !== undefined) {
+    const r = parseNonNegNumber(body.waterOz, 'waterOz', 0, 0, 500);
+    if (r.error) return { error: r };
+    data.waterOz = r.value;
+    touchesWater = true;
+  }
+  if (body.waterDeltaOz !== undefined) {
+    const r = parseSignedInt(body.waterDeltaOz, 'waterDeltaOz', -500, 500);
+    if (r.error) return { error: r };
+    data.waterDeltaOz = r.value;
+    touchesWater = true;
+  }
+  if (body.waterGoalOz !== undefined) {
+    const r = parseNonNegNumber(body.waterGoalOz, 'waterGoalOz', 0, 8, 300);
+    if (r.error) return { error: r };
+    data.waterGoalOz = r.value;
+    touchesWater = true;
+  }
+
+  if (touchesWater) {
+    requiredScopes.push('log_water');
+  }
+
+  // Note: LIMITS is used by handler.js for date bounds; keeping import explicit here.
+  void LIMITS;
+
+  return { data, requiredScopes };
 }

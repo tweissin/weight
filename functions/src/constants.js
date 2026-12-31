@@ -17,6 +17,25 @@ export const PHASE_A_SCOPES = Object.freeze([
   'manage_custom_foods',
 ]);
 
+export const PHASE_B_SCOPES = Object.freeze([
+  'log_weight',
+  'log_exercise',
+  'log_water',
+  'mark_done',
+]);
+
+export const VALID_SCOPES = Object.freeze([...PHASE_A_SCOPES, ...PHASE_B_SCOPES]);
+
+export const EXERCISE_CATEGORIES = Object.freeze([
+  'cardio',
+  'strength',
+  'flexibility',
+  'sports',
+  'other',
+]);
+
+export const EXERCISE_INTENSITIES = Object.freeze(['light', 'moderate', 'vigorous']);
+
 export const MEAL_ORDER = Object.freeze(['breakfast', 'lunch', 'dinner', 'snacks']);
 
 export const FOOD_CATEGORIES = Object.freeze([
@@ -57,8 +76,12 @@ export const LIMITS = Object.freeze({
   MAX_BODY_BYTES: 16 * 1024,
   MAX_FOODS_SCAN: 2000,
   MAX_CUSTOM_FOODS_SCAN: 2000,
+  MAX_WEIGHT_SCAN: 2000,
+  MAX_EXERCISE_SCAN: 2000,
   MAX_RANGE_DAYS: 90,
+  MAX_WEIGHT_RANGE_DAYS: 3650,
   WRITE_PAST_DAYS_MAX: 730,
+  WEIGHT_WRITE_PAST_DAYS_MAX: 3650,
   WRITE_FUTURE_DAYS_MAX: 1,
   WRITE_LIMIT_PER_MIN: 30,
   WRITE_LIMIT_PER_DAY: 200,

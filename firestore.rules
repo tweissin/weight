@@ -19,11 +19,13 @@ rules_version = '2';
 //     proteinG/carbsG/fatG (0..1000), satFatG/fiberG (0..500), sodiumMg (int 0..50000), isQuickAdd (bool),
 //     version (optional int 1..1000000000), source (optional immutable 'web' | 'muse'), createdAt, updatedAt
 //   - weight_exercise_entries/{entryId}: ownerId, date (YYYY-MM-DD), name (1..100, non-blank), category,
-//     durationMin (int 1..1440), caloriesBurned (int 0..10000), intensity, createdAt, updatedAt
+//     durationMin (int 1..1440), caloriesBurned (int 0..10000), intensity,
+//     version (optional int 1..1000000000), source (optional immutable 'web' | 'muse'), createdAt, updatedAt
 //   - weight_entries/{entryId} (ID: {uid}_{YYYY-MM-DD}): ownerId, date, weightLbs (50..1000), note (<=200),
-//     createdAt, updatedAt
+//     version (optional int 1..1000000000), source (optional immutable 'web' | 'muse'), createdAt, updatedAt
 //   - weight_daily_status/{statusId} (ID: {uid}_{YYYY-MM-DD}): ownerId, date, isDoneLogging (bool),
-//     waterOz (int 0..500), waterGoalOz (int 8..300), createdAt, updatedAt
+//     waterOz (int 0..500), waterGoalOz (int 8..300),
+//     version (optional int 1..1000000000), source (optional immutable 'web' | 'muse'), createdAt, updatedAt
 //   - weight_custom_foods/{foodId}: ownerId, name (1..120, non-blank), brand (<=80), category,
 //     servingSize (0.05..5000), servingUnit (1..40, non-blank), calories (int 0..10000),
 //     proteinG/carbsG/fatG (0..1000), satFatG/fiberG (0..500), sodiumMg (int 0..50000), isFavorite (bool),
@@ -37,9 +39,9 @@ rules_version = '2';
 // - weight_*: get/list/create/update/delete strictly restricted to allowlisted verified email AND
 //   ownerId == request.auth.uid (weight_profiles denies list and binds userId == request.auth.uid;
 //   weight_entries and weight_daily_status enforce deterministic {uid}_{YYYY-MM-DD} IDs including on
-//   non-existent getDoc() existence checks prior to create; weight_food_entries and weight_custom_foods
-//   enforce source == 'web' and version == 1 on browser create if supplied, immutable source on update,
-//   and non-regressing version on update).
+//   non-existent getDoc() existence checks prior to create; weight_food_entries, weight_custom_foods,
+//   weight_exercise_entries, weight_entries, and weight_daily_status enforce source == 'web' and
+//   version == 1 on browser create if supplied, immutable source on update, and non-regressing version on update).
 // - weight_audit_log, weight_idempotency, weight_rate_limits: denied to all browser clients.
 // - All other paths: denied by default.
 
@@ -182,11 +184,15 @@ service cloud.firestore {
     }
 
     function isValidExerciseEntry(data) {
-      let allowed = [
+      let required = [
         'ownerId', 'date', 'name', 'category', 'durationMin',
         'caloriesBurned', 'intensity', 'createdAt', 'updatedAt'
       ];
-      return hasRequiredFields(allowed)
+      let allowed = [
+        'ownerId', 'date', 'name', 'category', 'durationMin',
+        'caloriesBurned', 'intensity', 'version', 'source', 'createdAt', 'updatedAt'
+      ];
+      return hasRequiredFields(required)
         && hasOnlyAllowedFields(allowed)
         && isNonBlankString(data.ownerId, 128)
         && isValidDateStr(data.date)
@@ -195,34 +201,45 @@ service cloud.firestore {
         && isIntInRange(data.durationMin, 1, 1440)
         && isIntInRange(data.caloriesBurned, 0, 10000)
         && data.intensity in ['light', 'moderate', 'vigorous']
+        && (!('version' in data) || isIntInRange(data.version, 1, 1000000000))
+        && (!('source' in data) || data.source in ['web', 'muse'])
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     function isValidWeightLogEntry(data) {
-      let allowed = ['ownerId', 'date', 'weightLbs', 'note', 'createdAt', 'updatedAt'];
-      return hasRequiredFields(allowed)
+      let required = ['ownerId', 'date', 'weightLbs', 'note', 'createdAt', 'updatedAt'];
+      let allowed = ['ownerId', 'date', 'weightLbs', 'note', 'version', 'source', 'createdAt', 'updatedAt'];
+      return hasRequiredFields(required)
         && hasOnlyAllowedFields(allowed)
         && isNonBlankString(data.ownerId, 128)
         && isValidDateStr(data.date)
         && isInRange(data.weightLbs, 50, 1000)
         && isBoundedString(data.note, 0, 200)
+        && (!('version' in data) || isIntInRange(data.version, 1, 1000000000))
+        && (!('source' in data) || data.source in ['web', 'muse'])
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     function isValidDailyStatus(data) {
-      let allowed = [
+      let required = [
         'ownerId', 'date', 'isDoneLogging', 'waterOz', 'waterGoalOz',
         'createdAt', 'updatedAt'
       ];
-      return hasRequiredFields(allowed)
+      let allowed = [
+        'ownerId', 'date', 'isDoneLogging', 'waterOz', 'waterGoalOz',
+        'version', 'source', 'createdAt', 'updatedAt'
+      ];
+      return hasRequiredFields(required)
         && hasOnlyAllowedFields(allowed)
         && isNonBlankString(data.ownerId, 128)
         && isValidDateStr(data.date)
         && data.isDoneLogging is bool
         && isIntInRange(data.waterOz, 0, 500)
         && isIntInRange(data.waterGoalOz, 8, 300)
+        && (!('version' in data) || isIntInRange(data.version, 1, 1000000000))
+        && (!('source' in data) || data.source in ['web', 'muse'])
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -338,12 +355,17 @@ service cloud.firestore {
       allow create: if isAuthenticated()
         && request.resource.data.ownerId == request.auth.uid
         && isValidExerciseEntry(request.resource.data)
+        && (!('source' in request.resource.data) || request.resource.data.source == 'web')
+        && (!('version' in request.resource.data) || request.resource.data.version == 1)
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time;
       allow update: if isAuthenticated()
         && resource.data.ownerId == request.auth.uid
         && isValidExerciseEntry(request.resource.data)
         && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+        && (('source' in resource.data && 'source' in request.resource.data && request.resource.data.source == resource.data.source)
+          || (!('source' in resource.data) && (!('source' in request.resource.data) || request.resource.data.source == 'web')))
+        && (!('version' in resource.data) || ('version' in request.resource.data && request.resource.data.version >= resource.data.version))
         && request.resource.data.updatedAt == request.time;
       allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
     }
@@ -357,12 +379,17 @@ service cloud.firestore {
         && request.resource.data.ownerId == request.auth.uid
         && isValidWeightLogEntry(request.resource.data)
         && entryId == request.auth.uid + '_' + request.resource.data.date
+        && (!('source' in request.resource.data) || request.resource.data.source == 'web')
+        && (!('version' in request.resource.data) || request.resource.data.version == 1)
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time;
       allow update: if isAuthenticated()
         && resource.data.ownerId == request.auth.uid
         && isValidWeightLogEntry(request.resource.data)
         && areImmutableFieldsUnchanged(['ownerId', 'date', 'createdAt'])
+        && (('source' in resource.data && 'source' in request.resource.data && request.resource.data.source == resource.data.source)
+          || (!('source' in resource.data) && (!('source' in request.resource.data) || request.resource.data.source == 'web')))
+        && (!('version' in resource.data) || ('version' in request.resource.data && request.resource.data.version >= resource.data.version))
         && request.resource.data.updatedAt == request.time;
       allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
     }
@@ -376,12 +403,17 @@ service cloud.firestore {
         && request.resource.data.ownerId == request.auth.uid
         && isValidDailyStatus(request.resource.data)
         && statusId == request.auth.uid + '_' + request.resource.data.date
+        && (!('source' in request.resource.data) || request.resource.data.source == 'web')
+        && (!('version' in request.resource.data) || request.resource.data.version == 1)
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time;
       allow update: if isAuthenticated()
         && resource.data.ownerId == request.auth.uid
         && isValidDailyStatus(request.resource.data)
         && areImmutableFieldsUnchanged(['ownerId', 'date', 'createdAt'])
+        && (('source' in resource.data && 'source' in request.resource.data && request.resource.data.source == resource.data.source)
+          || (!('source' in resource.data) && (!('source' in request.resource.data) || request.resource.data.source == 'web')))
+        && (!('version' in resource.data) || ('version' in request.resource.data && request.resource.data.version >= resource.data.version))
         && request.resource.data.updatedAt == request.time;
       allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
     }

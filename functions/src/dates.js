@@ -52,8 +52,13 @@ export function diffDays(fromStr, toStr) {
   return Math.round((dateToUtcMs(toStr) - dateToUtcMs(fromStr)) / 86_400_000);
 }
 
-export function isDateWithinWriteBounds(dateStr, timeZone, nowDate = new Date()) {
+export function isDateWithinWriteBounds(
+  dateStr,
+  timeZone,
+  nowDate = new Date(),
+  maxPastDays = LIMITS.WRITE_PAST_DAYS_MAX,
+) {
   const today = getTodayInTimezone(timeZone, nowDate);
   const delta = diffDays(today, dateStr);
-  return delta >= -LIMITS.WRITE_PAST_DAYS_MAX && delta <= LIMITS.WRITE_FUTURE_DAYS_MAX;
+  return delta >= -maxPastDays && delta <= LIMITS.WRITE_FUTURE_DAYS_MAX;
 }

@@ -110,3 +110,77 @@ test('accept-and-round integers and post-rounding bounds validation', () => {
   );
   assert.equal(nonFinite.error.error, 'invalid_field');
 });
+
+test('Phase B weight, exercise, and daily-status validators + -3650d weight backfill bounds', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const path = await import('node:path');
+  const { fileURLToPath } = await import('node:url');
+  const {
+    normalizeAndValidateDailyStatusPatch,
+    normalizeAndValidateExerciseCreate,
+    normalizeAndValidateWeightPut,
+  } = await import('../src/normalize.js');
+  const { calculateRecommendedBudgetFromProfile } = await import('../src/summary.js');
+
+  const now = new Date('2026-12-29T15:00:00Z');
+  assert.equal(isDateWithinWriteBounds('2017-01-01', 'America/New_York', now, 3650), true);
+  assert.equal(isDateWithinWriteBounds('2016-12-25', 'America/New_York', now, 3650), false);
+  assert.equal(isDateWithinWriteBounds('2026-12-31', 'America/New_York', now, 3650), false);
+
+  const wLbs = normalizeAndValidateWeightPut({ weightLbs: 195.26, note: '  Morning  weigh-in ' });
+  assert.deepEqual(wLbs.data, { weightLbs: 195.3, note: 'Morning weigh-in' });
+
+  const wKg = normalizeAndValidateWeightPut({ weightKg: 80 });
+  assert.equal(wKg.data.weightLbs, 176.4);
+  assert.equal('note' in wKg.data, false);
+
+  assert.equal(normalizeAndValidateWeightPut({}).error.error, 'missing_field');
+  assert.equal(normalizeAndValidateWeightPut({ weightLbs: 180, weightKg: 82 }).error.error, 'conflicting_fields');
+  assert.equal(normalizeAndValidateWeightPut({ weightLbs: 49.9 }).error.error, 'out_of_range');
+
+  const ex = normalizeAndValidateExerciseCreate(
+    { date: '2026-12-29', name: '  morning run ', durationMin: 30.6, caloriesBurned: 312.4 },
+    'America/New_York',
+    now,
+  );
+  assert.deepEqual(ex.data, {
+    date: '2026-12-29',
+    name: 'Morning run',
+    category: 'cardio',
+    durationMin: 31,
+    caloriesBurned: 312,
+    intensity: 'moderate',
+  });
+
+  const ds = normalizeAndValidateDailyStatusPatch({ isDoneLogging: true, waterDeltaOz: 16.4 });
+  assert.deepEqual(ds.data, { isDoneLogging: true, waterDeltaOz: 16 });
+  assert.deepEqual(ds.requiredScopes, ['mark_done', 'log_water']);
+  assert.equal(normalizeAndValidateDailyStatusPatch({ waterOz: 16, waterDeltaOz: 8 }).error.error, 'conflicting_fields');
+
+  // Cross-runtime parity for calculateRecommendedBudgetFromProfile vs src/utils/calculations.ts
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+  const profiles = [
+    { sex: 'male', age: 40, heightCm: 178, activityLevel: 'light', weeklyPaceLbs: -1.5, w: 195.2 },
+    { sex: 'female', age: 35, heightCm: 165, activityLevel: 'moderate', weeklyPaceLbs: -1.0, w: 132.4 },
+    { sex: 'other', age: 29, heightCm: 170, activityLevel: 'sedentary', weeklyPaceLbs: -2.0, w: 118.0 },
+    { sex: 'male', age: 50, heightCm: 185, activityLevel: 'very_active', weeklyPaceLbs: 0.5, w: 210.0 },
+  ];
+  const script = `
+    import { calculateRecommendedBudget } from './src/utils/calculations.ts';
+    const cases = ${JSON.stringify(profiles)};
+    console.log(JSON.stringify(cases.map((p) => calculateRecommendedBudget({
+      currentWeightLbs: p.w, heightCm: p.heightCm, age: p.age, sex: p.sex,
+      activityLevel: p.activityLevel, weeklyPaceLbs: p.weeklyPaceLbs,
+    }))));
+  `;
+  const expected = JSON.parse(
+    execFileSync(process.execPath, ['--experimental-strip-types', '--input-type=module', '-e', script], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+    }),
+  );
+  for (let i = 0; i < profiles.length; i += 1) {
+    assert.equal(calculateRecommendedBudgetFromProfile(profiles[i], profiles[i].w), expected[i]);
+  }
+  assert.equal(calculateRecommendedBudgetFromProfile({ sex: 'male' }, 190), null);
+});

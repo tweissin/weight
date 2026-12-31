@@ -41,7 +41,7 @@ flowchart LR
   PWA <-->|"Real-time onSnapshot & writes"| FS
 
   Muse -->|"Bearer token (read/write)"| Fn
-  Shortcut -->|"Bearer token (GET /summary)"| Fn
+  Shortcut -->|"Bearer token (GET /summary, PUT /weight, POST /exercise)"| Fn
   Fn --> SA
   SA --> Secret
   SA <-->|"Admin SDK (weight_* only)"| FS
@@ -67,7 +67,7 @@ flowchart LR
     - Static icons & non-shell files: `public, max-age=86400`
     - `index.html`, `sw.js`, `manifest.json`: `no-cache, no-store, must-revalidate` (so updates roll out immediately)
   - Creates a CloudFront invalidation for `/weight` and `/weight/*` when `AWS_CLOUDFRONT_DISTRIBUTION_ID` is configured.
-- **Service Worker:** [`public/sw.js`](../public/sw.js) uses network-first caching under `/weight/` (never caching auth or API hosts). Bump `CACHE_NAME` (currently `calora-weight-v3`) when changing app-shell assets or major auth/UI flows.
+- **Service Worker:** [`public/sw.js`](../public/sw.js) uses network-first caching under `/weight/` (never caching auth or API hosts). Bump `CACHE_NAME` (currently `calora-weight-v3` on `main`; `calora-weight-v4` in PR #9) when changing app-shell assets or major auth/UI flows.
 
 ---
 
@@ -90,11 +90,11 @@ Calora shares the `(default)` Cloud Firestore database in `shopping-list-c3ab2` 
 
 | Collection | Access | Purpose / Notes |
 | --- | --- | --- |
-| `weight_profiles/{userId}` | Web client (`ownerId == uid`) + API read | Calorie budget, body stats, pace, and nutrient targets |
+| `weight_profiles/{userId}` | Web client (`ownerId == uid`) + API read/sync | Calorie budget, body stats, pace, and nutrient targets (`currentWeightLbs` + recalculated budget synced on latest-date `PUT /weight/:date`) |
 | `weight_food_entries/{entryId}` | Web client (`ownerId == uid`) + API read/write | Daily food logs; composite index `(ownerId ASC, date ASC)` |
-| `weight_exercise_entries/{entryId}` | Web client (`ownerId == uid`) + API read | Exercise logs; composite index `(ownerId ASC, date ASC)` |
-| `weight_entries/{uid}_{YYYY-MM-DD}` | Web client (`ownerId == uid`) | Daily body weigh-ins |
-| `weight_daily_status/{uid}_{YYYY-MM-DD}` | Web client (`ownerId == uid`) + API read | Done Logging flag & water intake |
+| `weight_exercise_entries/{entryId}` | Web client (`ownerId == uid`) + API read/write | Exercise logs; composite index `(ownerId ASC, date ASC)` |
+| `weight_entries/{uid}_{YYYY-MM-DD}` | Web client (`ownerId == uid`) + API read/write | Daily body weigh-ins; composite index `(ownerId ASC, date ASC)` |
+| `weight_daily_status/{uid}_{YYYY-MM-DD}` | Web client (`ownerId == uid`) + API read/write | Done Logging flag & water intake |
 | `weight_custom_foods/{foodId}` | Web client (`ownerId == uid`) + API read/write | Reusable foods & favorites |
 | `weight_audit_log` | **Server only** (denied in rules) | Atomic diff-only audit trail (`expiresAt` TTL: 365 days) |
 | `weight_idempotency` | **Server only** (denied in rules) | `POST` replay protection (`expiresAt` TTL: 24 hours) |
@@ -109,12 +109,13 @@ Full field definitions live in [`firebase-blueprint.json`](../firebase-blueprint
    - `weight_food_entries` stores **total** nutrition for the logged `servingAmount` (e.g., 2 eggs stores `144` kcal, not `72`).
    - `weight_custom_foods` stores nutrition **per `servingSize` of `servingUnit`**.
 2. **Native Firestore `Timestamp`s:** `createdAt` and `updatedAt` (and `weight_audit_log.timestamp`) are stored as native Firestore `Timestamp` objects and serialized to ISO 8601 strings in `museWeightApi` JSON responses.
-3. **Strict numeric types:** `calories` and `sodiumMg` are integers (`isIntInRange` in `firestore.rules`). Macro/serving fields use deterministic decimal rounding (`0.1` g macros, `0.01` serving amounts).
+3. **Strict numeric types:** `calories`, `sodiumMg`, `durationMin`, `caloriesBurned`, `waterOz`, and `waterGoalOz` are integers (`isIntInRange` in `firestore.rules`). Macro/serving/weight fields use deterministic decimal rounding (`0.1` g macros / `0.1` lb weights, `0.01` serving amounts).
 4. **Optimistic concurrency (`version`) & provenance (`source`):**
+   - Applies to all 5 mutable collections: `weight_food_entries`, `weight_custom_foods`, `weight_exercise_entries`, `weight_entries`, and `weight_daily_status`.
    - New web creates stamp `version: 1, source: 'web'`; API creates stamp `version: 1, source: 'muse'`.
    - `source` is immutable after creation.
-   - Web edits (`updateFoodEntry`, `updateCustomFood` in [`src/context/AppContext.tsx`](../src/context/AppContext.tsx)) run inside `runTransaction` to atomically increment `version` by `1` (setting unversioned legacy docs to `2`, matching the `1` backfilled on read) so Muse `If-Match` updates cannot silently overwrite manual edits.
-5. **Cross-runtime `GET /summary` parity:** [`src/utils/calculations.ts`](../src/utils/calculations.ts) (`computeDailySummary`) and [`functions/src/summary.js`](../functions/src/summary.js) are tested against the shared golden fixtures in [`shared/summary-golden-fixtures.json`](../shared/summary-golden-fixtures.json) to guarantee identical budget and nutrient totals between the PWA and the API.
+   - Web edits (`updateFoodEntry`, `updateCustomFood`, `logWeight`, `toggleDoneLogging`, `adjustWater` in [`src/context/AppContext.tsx`](../src/context/AppContext.tsx)) run inside `runTransaction` to atomically increment `version` by `1` (setting unversioned legacy docs to `2`, matching the `1` backfilled on read) so Muse `If-Match` updates cannot silently overwrite manual edits.
+5. **Cross-runtime parity:** [`src/utils/calculations.ts`](../src/utils/calculations.ts) (`computeDailySummary`, `calculateRecommendedBudget`) and [`functions/src/summary.js`](../functions/src/summary.js) are tested against shared golden fixtures in [`shared/summary-golden-fixtures.json`](../shared/summary-golden-fixtures.json) and parity tests so the PWA and API always agree.
 
 ---
 
