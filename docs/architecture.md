@@ -2,7 +2,7 @@
 
 High-level architecture, hosting topology, shared-database isolation boundaries, data invariants, and deployment matrix for Calora (`https://www.tomweissinger.com/weight/`).
 
-- **Related:** [README](../README.md) | [Muse Weight API](muse-weight-api.md) | [Apple Health iOS Shortcut](apple-health-ios-shortcut.md) | [Roadmap](roadmap.md) | [Firestore Data Blueprint](../firebase-blueprint.json) | [Firestore Security Rules](../firestore.rules)
+- **Related:** [README](../README.md) | [Muse Weight API](muse-weight-api.md) | [Muse Skill Prompt](muse-skill-prompt.md) | [Apple Health iOS Shortcut](apple-health-ios-shortcut.md) | [Roadmap](roadmap.md) | [Firestore Data Blueprint](../firebase-blueprint.json) | [Firestore Security Rules](../firestore.rules)
 
 ---
 
@@ -67,7 +67,7 @@ flowchart LR
     - Static icons & non-shell files: `public, max-age=86400`
     - `index.html`, `sw.js`, `manifest.json`: `no-cache, no-store, must-revalidate` (so updates roll out immediately)
   - Creates a CloudFront invalidation for `/weight` and `/weight/*` when `AWS_CLOUDFRONT_DISTRIBUTION_ID` is configured.
-- **Service Worker:** [`public/sw.js`](../public/sw.js) uses network-first caching under `/weight/` (never caching auth or API hosts). Bump `CACHE_NAME` (currently `calora-weight-v3` on `main`; `calora-weight-v4` in PR #9) when changing app-shell assets or major auth/UI flows.
+- **Service Worker:** [`public/sw.js`](../public/sw.js) uses network-first caching under `/weight/` (never caching auth or API hosts). Bump `CACHE_NAME` (currently `calora-weight-v4`) when changing app-shell assets or major auth/UI flows.
 
 ---
 

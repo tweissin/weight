@@ -2,8 +2,8 @@
 
 Design document for adding authenticated read/write food-logging access (`GET /summary`, `GET /foods`, `POST /foods`, `PATCH /foods/:id`, `GET /custom-foods`, `POST /custom-foods`, `PATCH /custom-foods/:id`) so Muse can record foods eaten via chat/voice, using per-person `uid`-bound scoped bearer tokens, optimistic concurrency, idempotency, rate limiting, and atomic audit logging.
 
-- **Status:** Phase A complete & live (2026-12-29); Phase B implemented & deployed (2026-12-30, revision `museweightapi-00002-xuj`, ruleset `21d929ab-d1a1-4b29-927c-fabdbb9c4122`, pending `MUSE_WEIGHT_API_TOKENS:2` scope flip); Phase C deferred
-- **Related:** [README](../README.md) | [Architecture](architecture.md) | [Apple Health iOS Shortcut](apple-health-ios-shortcut.md) | [Roadmap](roadmap.md) | [Firestore Data Blueprint](../firebase-blueprint.json) | [Firestore Security Rules](../firestore.rules)
+- **Status:** Complete & live (2026-12-30) — Phase A (2026-12-29) and Phase B (`museweightapi-00003-xax` live on `MUSE_WEIGHT_API_TOKENS:2`, ruleset `21d929ab-d1a1-4b29-927c-fabdbb9c4122`, all 3 composite indexes `READY`, PR #9 & PR #10 merged) complete; Phase C deferred
+- **Related:** [README](../README.md) | [Architecture](architecture.md) | [Muse Skill Prompt](muse-skill-prompt.md) | [Apple Health iOS Shortcut](apple-health-ios-shortcut.md) | [Roadmap](roadmap.md) | [Firestore Data Blueprint](../firebase-blueprint.json) | [Firestore Security Rules](../firestore.rules)
 - **Scope decision:** Build and prove Phase A food logging + the `uid`-bound scoped token model with Tom's Muse first. Revisit Phase B (exercise, weigh-ins, water/done logging) and Phase C (Kathy's isolated account) only after Phase A is proven live.
 
 ---
@@ -362,7 +362,7 @@ Applied on `POST` and `PATCH` before computing `requestHash` and diffs:
 
 ## 9. Phase B — Expanded Tracking (Implemented 2026-12-30)
 
-Phase B is implemented in `functions/`, audited in `firestore.rules` (`4/5` independently on `weight_*`, `shopping_*` preserved verbatim, ruleset `21d929ab-d1a1-4b29-927c-fabdbb9c4122`), and deployed backward-compatibly pinned to `MUSE_WEIGHT_API_TOKENS:1`. Enable Phase B access by adding a new secret version `2` with the 4 Phase B scopes (`log_weight`, `log_exercise`, `log_water`, `mark_done`) and redeploying pinned to `:2`.
+Phase B is complete and live on `museWeightApi` revision `museweightapi-00003-xax` pinned to **`MUSE_WEIGHT_API_TOKENS:2`** (with ruleset `21d929ab-d1a1-4b29-927c-fabdbb9c4122` audited `4/5` independently on `weight_*`, `shopping_*` preserved verbatim, all 3 composite indexes `READY`, and PR #9 & PR #10 merged). See [Muse Skill Prompt](muse-skill-prompt.md) for copy-paste prompts to configure or upgrade Muse.
 
 ### Phase B Scopes
 
