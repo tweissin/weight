@@ -159,7 +159,8 @@ After running the stack (when `CreateBucket=true`), attach the new resources to 
 
 - [Calora System Architecture & Operations](docs/architecture.md) — End-to-end diagram, AWS S3/CloudFront CI/CD, auth gate, shared Firestore isolation, and deployment/ops matrix
 - [Muse Weight & Food Tracker Write API & Scoped Tokens](docs/muse-weight-api.md) — Deployed & live `museWeightApi` Cloud Function v2 design, contract, security specs, and `gcloud` runbook
-- [Calora → Apple Health Sync (iOS Shortcuts)](docs/apple-health-ios-shortcut.md) — Step-by-step recipe for the daily 8:00 AM Personal Automation syncing yesterday's calories to Apple Health
+- [Muse Skill Setup & Update Prompts](docs/muse-skill-prompt.md) — Ready-to-paste prompts for configuring or upgrading Muse against Phase A + Phase B
+- [Calora → Apple Health Sync (iOS Shortcuts)](docs/apple-health-ios-shortcut.md) — Step-by-step recipes for daily Calora ↔ Apple Health iOS Automations
 - [Calora Roadmap & Design Decisions](docs/roadmap.md) — Shipped milestones, queued next phases, and architectural decisions
 
 ## Scripts
@@ -169,4 +170,4 @@ After running the stack (when `CreateBucket=true`), attach the new resources to 
 - `npm run typecheck` — Run `tsc --noEmit`
 - `npm run preview` — Preview the production `dist/` build locally with Vite
 - `npm run lint:rules` — Lint `firestore.rules` with `@firebase/eslint-plugin-security-rules`
-- `npm --prefix functions test` — Run the `museWeightApi` unit, contract, and summary-parity test suite (19 tests)
+- `npm --prefix functions test` — Run the `museWeightApi` unit, contract, and summary-parity test suite (23 tests)
