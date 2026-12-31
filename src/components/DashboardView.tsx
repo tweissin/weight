@@ -86,17 +86,16 @@ export function DashboardView({ onOpenLog, onOpenGoals }: DashboardViewProps) {
     [todayStr, weightEntries],
   );
 
-  const latestWeight =
-    weightEntries.length > 0
-      ? weightEntries[weightEntries.length - 1].weightLbs
-      : profile.currentWeightLbs;
-  const earliestWeightEntry = weightEntries.length > 0 ? weightEntries[0] : null;
-  const weightDelta = earliestWeightEntry
-    ? latestWeight - earliestWeightEntry.weightLbs
-    : profile.currentWeightLbs - profile.startWeightLbs;
-  const deltaDateLabel = earliestWeightEntry
-    ? formatShortDate(earliestWeightEntry.date)
-    : formatShortDate(profile.startDate);
+  const hasWeightEntries = weightEntries.length > 0;
+  const hasMultipleWeights = weightEntries.length >= 2;
+  const latestWeight = hasWeightEntries
+    ? weightEntries[weightEntries.length - 1].weightLbs
+    : profile.currentWeightLbs;
+  const earliestWeightEntry = hasWeightEntries ? weightEntries[0] : null;
+  const weightDelta =
+    hasMultipleWeights && earliestWeightEntry
+      ? latestWeight - earliestWeightEntry.weightLbs
+      : 0;
 
   const r = 48;
   const circ = 2 * Math.PI * r;
@@ -380,28 +379,55 @@ export function DashboardView({ onOpenLog, onOpenGoals }: DashboardViewProps) {
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-            {weightDelta <= 0 ? (
-              <ArrowDown size={20} color="var(--under)" />
-            ) : (
-              <ArrowUp size={20} color="var(--accent)" />
-            )}
-            <span className="big-metric tabular">
-              {formatWeightValue(Math.abs(weightDelta), profile.unitSystem)}
+            {hasMultipleWeights &&
+              (weightDelta <= 0 ? (
+                <ArrowDown size={20} color="var(--under)" />
+              ) : (
+                <ArrowUp size={20} color="var(--accent)" />
+              ))}
+            <span
+              className="big-metric tabular"
+              style={!hasWeightEntries ? { color: 'var(--text-muted)' } : undefined}
+            >
+              {!hasWeightEntries
+                ? '—'
+                : hasMultipleWeights
+                  ? formatWeightValue(Math.abs(weightDelta), profile.unitSystem)
+                  : formatWeightValue(latestWeight, profile.unitSystem)}
             </span>
-            <span className="big-metric-unit">{unitLabel}</span>
+            {hasWeightEntries && <span className="big-metric-unit">{unitLabel}</span>}
           </div>
-          <div className="helper-note">Since {deltaDateLabel}</div>
+          <div className="helper-note">
+            {!hasWeightEntries
+              ? 'No weigh-ins yet'
+              : hasMultipleWeights && earliestWeightEntry
+                ? `Since ${formatShortDate(earliestWeightEntry.date)}`
+                : earliestWeightEntry
+                  ? `Recorded ${formatShortDate(earliestWeightEntry.date)}`
+                  : ''}
+          </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 14 }}>
             <BarChart2 size={18} color="var(--accent)" />
-            <span className="tabular" style={{ fontSize: '1.25rem', fontWeight: 800 }}>
-              {avg10Day !== null
-                ? formatWeightValue(avg10Day, profile.unitSystem)
-                : formatWeightValue(latestWeight, profile.unitSystem)}
+            <span
+              className="tabular"
+              style={{
+                fontSize: '1.25rem',
+                fontWeight: 800,
+                color: !hasWeightEntries ? 'var(--text-muted)' : undefined,
+              }}
+            >
+              {!hasWeightEntries
+                ? '—'
+                : avg10Day !== null
+                  ? formatWeightValue(avg10Day, profile.unitSystem)
+                  : formatWeightValue(latestWeight, profile.unitSystem)}
             </span>
-            <span className="helper-note">{unitLabel}</span>
+            {hasWeightEntries && <span className="helper-note">{unitLabel}</span>}
           </div>
-          <div className="helper-note">10 Day Avg</div>
+          <div className="helper-note">
+            {!hasWeightEntries ? 'Tap to record' : avg10Day !== null ? '10 Day Avg' : 'Latest'}
+          </div>
         </section>
       </div>
     </>
