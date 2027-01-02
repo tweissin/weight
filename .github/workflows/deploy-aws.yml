@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - 'src/**'
+      - 'tests/**'
       - 'public/**'
       - 'index.html'
       - 'package.json'
@@ -84,6 +85,9 @@ jobs:
 
       - name: Typecheck
         run: npm run typecheck
+
+      - name: Run unit tests
+        run: npm test
 
       - name: Build production PWA bundle
         run: npm run build

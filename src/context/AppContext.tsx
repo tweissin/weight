@@ -4,6 +4,7 @@ import {
   addDoc,
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   onSnapshot,
@@ -13,6 +14,7 @@ import {
   setDoc,
   updateDoc,
   where,
+  writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
 import {
@@ -25,6 +27,8 @@ import {
 } from '../firebase';
 import {
   DEFAULT_PROFILE,
+  MAX_RECIPE_INGREDIENTS,
+  MAX_SAVED_MEAL_ITEMS,
   type CustomFood,
   type DailyStatus,
   type ExerciseEntry,
@@ -33,6 +37,10 @@ import {
   type NewCustomFoodInput,
   type NewExerciseEntryInput,
   type NewFoodEntryInput,
+  type NewRecipeInput,
+  type NewSavedMealInput,
+  type Recipe,
+  type SavedMeal,
   type WeightLogEntry,
   type WeightProfileData,
 } from '../types';
@@ -43,6 +51,11 @@ import {
   roundNutrient,
   shiftDateStr,
 } from '../utils/calculations';
+import {
+  computeRecipeNutrition,
+  computeSavedMealTotals,
+  sanitizeFoodItemSnapshot,
+} from '../utils/servings';
 
 interface AppContextValue {
   user: User | null;
@@ -65,9 +78,12 @@ interface AppContextValue {
   weightEntries: WeightLogEntry[];
   dailyStatuses: DailyStatus[];
   customFoods: CustomFood[];
+  recipes: Recipe[];
+  savedMeals: SavedMeal[];
 
   saveProfile: (next: Omit<WeightProfileData, 'ownerId'>) => Promise<boolean>;
   addFoodEntry: (input: NewFoodEntryInput) => Promise<boolean>;
+  addFoodEntriesBatch: (inputs: NewFoodEntryInput[]) => Promise<boolean>;
   updateFoodEntry: (id: string, updates: Partial<NewFoodEntryInput>) => Promise<boolean>;
   deleteFoodEntry: (id: string) => Promise<boolean>;
   copyMealFromYesterday: (date: string, mealType: MealType) => Promise<boolean>;
@@ -81,6 +97,14 @@ interface AppContextValue {
   updateCustomFood: (id: string, updates: Partial<NewCustomFoodInput>) => Promise<boolean>;
   deleteCustomFood: (id: string) => Promise<boolean>;
   toggleFavoriteFood: (id: string, nextFav: boolean) => Promise<boolean>;
+  createRecipe: (input: NewRecipeInput) => Promise<string | null>;
+  updateRecipe: (id: string, updates: Partial<NewRecipeInput>) => Promise<boolean>;
+  deleteRecipe: (id: string) => Promise<boolean>;
+  toggleFavoriteRecipe: (id: string, nextFav: boolean) => Promise<boolean>;
+  createSavedMeal: (input: NewSavedMealInput) => Promise<string | null>;
+  updateSavedMeal: (id: string, updates: Partial<NewSavedMealInput>) => Promise<boolean>;
+  deleteSavedMeal: (id: string) => Promise<boolean>;
+  toggleFavoriteSavedMeal: (id: string, nextFav: boolean) => Promise<boolean>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -115,6 +139,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [weightEntries, setWeightEntries] = useState<WeightLogEntry[]>([]);
   const [dailyStatuses, setDailyStatuses] = useState<DailyStatus[]>([]);
   const [customFoods, setCustomFoods] = useState<CustomFood[]>([]);
+  const [recipes, setRecipes] = useState<Recipe[]>([]);
+  const [savedMeals, setSavedMeals] = useState<SavedMeal[]>([]);
 
   // In-flight locks to keep deterministic-ID create vs update checks race-free.
   const lockRef = useRef<Record<string, boolean>>({});
@@ -139,6 +165,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setWeightEntries([]);
     setDailyStatuses([]);
     setCustomFoods([]);
+    setRecipes([]);
+    setSavedMeals([]);
   }, []);
 
   const handleSignIn = useCallback(async (): Promise<User | null> => {
@@ -191,7 +219,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       let loadedCount = 0;
       const markLoaded = () => {
         loadedCount += 1;
-        if (loadedCount >= 6) setDataLoading(false);
+        if (loadedCount >= 8) setDataLoading(false);
       };
 
       const onSnapError = (op: OperationType, path: string) => (err: unknown) => {
@@ -312,6 +340,52 @@ export function AppProvider({ children }: { children: ReactNode }) {
           onSnapError(OperationType.LIST, 'weight_custom_foods'),
         ),
       );
+
+      // 7. Recipes (single where clause; sort favorites first then name)
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'weight_recipes'), where('ownerId', '==', uid)),
+          (snap) => {
+            const list: Recipe[] = snap.docs.map((d) => ({
+              id: d.id,
+              ...(d.data() as Omit<Recipe, 'id'>),
+            }));
+            list.sort((a, b) =>
+              a.isFavorite === b.isFavorite
+                ? a.name.localeCompare(b.name)
+                : a.isFavorite
+                  ? -1
+                  : 1,
+            );
+            setRecipes(list);
+            markLoaded();
+          },
+          onSnapError(OperationType.LIST, 'weight_recipes'),
+        ),
+      );
+
+      // 8. Saved Meals (single where clause; sort favorites first then name)
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'weight_saved_meals'), where('ownerId', '==', uid)),
+          (snap) => {
+            const list: SavedMeal[] = snap.docs.map((d) => ({
+              id: d.id,
+              ...(d.data() as Omit<SavedMeal, 'id'>),
+            }));
+            list.sort((a, b) =>
+              a.isFavorite === b.isFavorite
+                ? a.name.localeCompare(b.name)
+                : a.isFavorite
+                  ? -1
+                  : 1,
+            );
+            setSavedMeals(list);
+            markLoaded();
+          },
+          onSnapError(OperationType.LIST, 'weight_saved_meals'),
+        ),
+      );
     });
 
     return () => {
@@ -416,7 +490,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           name: cleanName,
           brand: input.brand.trim().slice(0, 80),
           servingUnit: input.servingUnit.trim().slice(0, 40) || 'serving',
-          servingAmount: roundNutrient(clampNumber(input.servingAmount, 0.05, 1000), 2),
+          servingAmount: roundNutrient(clampNumber(input.servingAmount, 0.05, 5000), 2),
           calories: Math.round(clampNumber(input.calories, 0, 10000)),
           proteinG: roundNutrient(clampNumber(input.proteinG, 0, 1000), 1),
           carbsG: roundNutrient(clampNumber(input.carbsG, 0, 1000), 1),
@@ -441,6 +515,56 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [ensureSignedIn],
   );
 
+  const addFoodEntriesBatch = useCallback(
+    async (inputs: NewFoodEntryInput[]): Promise<boolean> => {
+      if (inputs.length === 0) return false;
+      if (inputs.length > 25) {
+        setErrorBanner('Log up to 25 items at a time.');
+        return false;
+      }
+      const currentUser = await ensureSignedIn();
+      if (!currentUser) return false;
+      try {
+        const batch = writeBatch(db);
+        const colRef = collection(db, 'weight_food_entries');
+        for (const input of inputs) {
+          const cleanName = input.name.trim().slice(0, 120);
+          if (!cleanName) continue;
+          const docRef = doc(colRef);
+          batch.set(docRef, {
+            ownerId: currentUser.uid,
+            date: input.date,
+            mealType: input.mealType,
+            name: cleanName,
+            brand: input.brand.trim().slice(0, 80),
+            servingUnit: input.servingUnit.trim().slice(0, 40) || 'serving',
+            servingAmount: roundNutrient(clampNumber(input.servingAmount, 0.05, 5000), 2),
+            calories: Math.round(clampNumber(input.calories, 0, 10000)),
+            proteinG: roundNutrient(clampNumber(input.proteinG, 0, 1000), 1),
+            carbsG: roundNutrient(clampNumber(input.carbsG, 0, 1000), 1),
+            fatG: roundNutrient(clampNumber(input.fatG, 0, 1000), 1),
+            satFatG: roundNutrient(clampNumber(input.satFatG, 0, 500), 1),
+            sodiumMg: Math.round(clampNumber(input.sodiumMg, 0, 50000)),
+            fiberG: roundNutrient(clampNumber(input.fiberG, 0, 500), 1),
+            isQuickAdd: Boolean(input.isQuickAdd),
+            version: 1,
+            source: 'web',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
+        setErrorBanner(null);
+        return true;
+      } catch (err) {
+        const info = handleFirestoreError(err, OperationType.CREATE, 'weight_food_entries');
+        setErrorBanner(formatUserFriendlyError(err, info.error));
+        return false;
+      }
+    },
+    [ensureSignedIn],
+  );
+
   const updateFoodEntry = useCallback(
     async (id: string, updates: Partial<NewFoodEntryInput>): Promise<boolean> => {
       const currentUser = await ensureSignedIn();
@@ -454,7 +578,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (updates.name !== undefined) payload.name = updates.name.trim().slice(0, 120);
         if (updates.brand !== undefined) payload.brand = updates.brand.trim().slice(0, 80);
         if (updates.servingUnit !== undefined) payload.servingUnit = updates.servingUnit.trim().slice(0, 40) || 'serving';
-        if (updates.servingAmount !== undefined) payload.servingAmount = roundNutrient(clampNumber(updates.servingAmount, 0.05, 1000), 2);
+        if (updates.servingAmount !== undefined) payload.servingAmount = roundNutrient(clampNumber(updates.servingAmount, 0.05, 5000), 2);
         if (updates.calories !== undefined) payload.calories = Math.round(clampNumber(updates.calories, 0, 10000));
         if (updates.proteinG !== undefined) payload.proteinG = roundNutrient(clampNumber(updates.proteinG, 0, 1000), 1);
         if (updates.carbsG !== undefined) payload.carbsG = roundNutrient(clampNumber(updates.carbsG, 0, 1000), 1);
@@ -796,7 +920,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const currentUser = await ensureSignedIn();
       if (!currentUser) return null;
       try {
-        const ref = await addDoc(collection(db, 'weight_custom_foods'), {
+        const docPayload: Record<string, unknown> = {
           ownerId: currentUser.uid,
           name: cleanName,
           brand: input.brand.trim().slice(0, 80),
@@ -815,7 +939,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
           source: 'web',
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
-        });
+        };
+        if (
+          typeof input.gramsPerServing === 'number' &&
+          Number.isFinite(input.gramsPerServing) &&
+          input.gramsPerServing >= 0.1
+        ) {
+          docPayload.gramsPerServing = roundNutrient(clampNumber(input.gramsPerServing, 0.1, 10000), 1);
+        }
+        if (
+          typeof input.mlPerServing === 'number' &&
+          Number.isFinite(input.mlPerServing) &&
+          input.mlPerServing >= 0.1
+        ) {
+          docPayload.mlPerServing = roundNutrient(clampNumber(input.mlPerServing, 0.1, 10000), 1);
+        }
+        const ref = await addDoc(collection(db, 'weight_custom_foods'), docPayload);
         setErrorBanner(null);
         return ref.id;
       } catch (err) {
@@ -846,6 +985,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (updates.sodiumMg !== undefined) payload.sodiumMg = Math.round(clampNumber(updates.sodiumMg, 0, 50000));
         if (updates.fiberG !== undefined) payload.fiberG = roundNutrient(clampNumber(updates.fiberG, 0, 500), 1);
         if (updates.isFavorite !== undefined) payload.isFavorite = Boolean(updates.isFavorite);
+        if ('gramsPerServing' in updates) {
+          payload.gramsPerServing =
+            typeof updates.gramsPerServing === 'number' &&
+            Number.isFinite(updates.gramsPerServing) &&
+            updates.gramsPerServing >= 0.1
+              ? roundNutrient(clampNumber(updates.gramsPerServing, 0.1, 10000), 1)
+              : deleteField();
+        }
+        if ('mlPerServing' in updates) {
+          payload.mlPerServing =
+            typeof updates.mlPerServing === 'number' &&
+            Number.isFinite(updates.mlPerServing) &&
+            updates.mlPerServing >= 0.1
+              ? roundNutrient(clampNumber(updates.mlPerServing, 0.1, 10000), 1)
+              : deleteField();
+        }
         const ref = doc(db, 'weight_custom_foods', id);
         await runTransaction(db, async (tx) => {
           const snap = await tx.get(ref);
@@ -897,6 +1052,273 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [updateCustomFood],
   );
 
+  const createRecipe = useCallback(
+    async (input: NewRecipeInput): Promise<string | null> => {
+      const cleanName = input.name.trim().slice(0, 120);
+      if (!cleanName) {
+        setErrorBanner('Recipe name cannot be blank.');
+        return null;
+      }
+      const cleanIngredients = input.ingredients
+        .slice(0, MAX_RECIPE_INGREDIENTS)
+        .map(sanitizeFoodItemSnapshot);
+      if (cleanIngredients.length === 0) {
+        setErrorBanner('Add at least one ingredient to save a recipe.');
+        return null;
+      }
+      const currentUser = await ensureSignedIn();
+      if (!currentUser) return null;
+      try {
+        const safeServings = roundNutrient(clampNumber(input.servings, 0.5, 100), 2);
+        const { perServing, computedTotalGrams } = computeRecipeNutrition(
+          cleanIngredients,
+          safeServings,
+          input.totalGrams,
+        );
+        const docPayload: Record<string, unknown> = {
+          ownerId: currentUser.uid,
+          name: cleanName,
+          category: input.category,
+          servings: safeServings,
+          servingLabel: input.servingLabel.trim().slice(0, 40) || 'serving',
+          ingredients: cleanIngredients,
+          calories: perServing.calories,
+          proteinG: perServing.proteinG,
+          carbsG: perServing.carbsG,
+          fatG: perServing.fatG,
+          satFatG: perServing.satFatG,
+          sodiumMg: perServing.sodiumMg,
+          fiberG: perServing.fiberG,
+          notes: (input.notes || '').trim().slice(0, 300),
+          isFavorite: Boolean(input.isFavorite),
+          version: 1,
+          source: 'web',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        if (computedTotalGrams !== undefined) {
+          docPayload.totalGrams = computedTotalGrams;
+        }
+        const ref = await addDoc(collection(db, 'weight_recipes'), docPayload);
+        setErrorBanner(null);
+        return ref.id;
+      } catch (err) {
+        const info = handleFirestoreError(err, OperationType.CREATE, 'weight_recipes');
+        setErrorBanner(formatUserFriendlyError(err, info.error));
+        return null;
+      }
+    },
+    [ensureSignedIn],
+  );
+
+  const updateRecipe = useCallback(
+    async (id: string, updates: Partial<NewRecipeInput>): Promise<boolean> => {
+      const currentUser = await ensureSignedIn();
+      if (!currentUser) return false;
+      try {
+        const ref = doc(db, 'weight_recipes', id);
+        await runTransaction(db, async (tx) => {
+          const snap = await tx.get(ref);
+          if (!snap.exists()) {
+            throw new Error('Recipe no longer exists.');
+          }
+          const existing = snap.data() as Recipe;
+          const curVer =
+            typeof existing.version === 'number' && Number.isInteger(existing.version) && existing.version >= 1
+              ? existing.version
+              : 1;
+          const payload: Record<string, unknown> = {
+            version: curVer + 1,
+            updatedAt: serverTimestamp(),
+          };
+          if (updates.name !== undefined) payload.name = updates.name.trim().slice(0, 120) || existing.name;
+          if (updates.category !== undefined) payload.category = updates.category;
+          if (updates.servingLabel !== undefined) {
+            payload.servingLabel = updates.servingLabel.trim().slice(0, 40) || 'serving';
+          }
+          if (updates.notes !== undefined) payload.notes = updates.notes.trim().slice(0, 300);
+          if (updates.isFavorite !== undefined) payload.isFavorite = Boolean(updates.isFavorite);
+
+          const shouldRecompute =
+            updates.ingredients !== undefined ||
+            updates.servings !== undefined ||
+            'totalGrams' in updates;
+          if (shouldRecompute) {
+            const nextIngredients = (updates.ingredients ?? existing.ingredients)
+              .slice(0, MAX_RECIPE_INGREDIENTS)
+              .map(sanitizeFoodItemSnapshot);
+            if (nextIngredients.length === 0) {
+              throw new Error('Recipe must contain at least one ingredient.');
+            }
+            const nextServings = roundNutrient(
+              clampNumber(updates.servings ?? existing.servings, 0.5, 100),
+              2,
+            );
+            const nextTotalGramsInput = 'totalGrams' in updates ? updates.totalGrams : existing.totalGrams;
+            const { perServing, computedTotalGrams } = computeRecipeNutrition(
+              nextIngredients,
+              nextServings,
+              nextTotalGramsInput,
+            );
+            payload.ingredients = nextIngredients;
+            payload.servings = nextServings;
+            payload.calories = perServing.calories;
+            payload.proteinG = perServing.proteinG;
+            payload.carbsG = perServing.carbsG;
+            payload.fatG = perServing.fatG;
+            payload.satFatG = perServing.satFatG;
+            payload.sodiumMg = perServing.sodiumMg;
+            payload.fiberG = perServing.fiberG;
+            payload.totalGrams = computedTotalGrams !== undefined ? computedTotalGrams : deleteField();
+          }
+
+          tx.update(ref, payload);
+        });
+        setErrorBanner(null);
+        return true;
+      } catch (err) {
+        const info = handleFirestoreError(err, OperationType.UPDATE, `weight_recipes/${id}`);
+        setErrorBanner(formatUserFriendlyError(err, info.error));
+        return false;
+      }
+    },
+    [ensureSignedIn],
+  );
+
+  const deleteRecipe = useCallback(
+    async (id: string): Promise<boolean> => {
+      const currentUser = await ensureSignedIn();
+      if (!currentUser) return false;
+      try {
+        await deleteDoc(doc(db, 'weight_recipes', id));
+        setErrorBanner(null);
+        return true;
+      } catch (err) {
+        const info = handleFirestoreError(err, OperationType.DELETE, `weight_recipes/${id}`);
+        setErrorBanner(formatUserFriendlyError(err, info.error));
+        return false;
+      }
+    },
+    [ensureSignedIn],
+  );
+
+  const toggleFavoriteRecipe = useCallback(
+    async (id: string, nextFav: boolean): Promise<boolean> => {
+      return updateRecipe(id, { isFavorite: nextFav });
+    },
+    [updateRecipe],
+  );
+
+  const createSavedMeal = useCallback(
+    async (input: NewSavedMealInput): Promise<string | null> => {
+      const cleanName = input.name.trim().slice(0, 120);
+      if (!cleanName) {
+        setErrorBanner('Meal name cannot be blank.');
+        return null;
+      }
+      const cleanItems = input.items
+        .slice(0, MAX_SAVED_MEAL_ITEMS)
+        .map(sanitizeFoodItemSnapshot);
+      if (cleanItems.length === 0) {
+        setErrorBanner('Add at least one item to save a meal.');
+        return null;
+      }
+      const currentUser = await ensureSignedIn();
+      if (!currentUser) return null;
+      try {
+        const totals = computeSavedMealTotals(cleanItems);
+        const ref = await addDoc(collection(db, 'weight_saved_meals'), {
+          ownerId: currentUser.uid,
+          name: cleanName,
+          defaultMealType: input.defaultMealType,
+          items: cleanItems,
+          ...totals,
+          isFavorite: Boolean(input.isFavorite),
+          version: 1,
+          source: 'web',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        setErrorBanner(null);
+        return ref.id;
+      } catch (err) {
+        const info = handleFirestoreError(err, OperationType.CREATE, 'weight_saved_meals');
+        setErrorBanner(formatUserFriendlyError(err, info.error));
+        return null;
+      }
+    },
+    [ensureSignedIn],
+  );
+
+  const updateSavedMeal = useCallback(
+    async (id: string, updates: Partial<NewSavedMealInput>): Promise<boolean> => {
+      const currentUser = await ensureSignedIn();
+      if (!currentUser) return false;
+      try {
+        const ref = doc(db, 'weight_saved_meals', id);
+        await runTransaction(db, async (tx) => {
+          const snap = await tx.get(ref);
+          if (!snap.exists()) {
+            throw new Error('Saved meal no longer exists.');
+          }
+          const existing = snap.data() as SavedMeal;
+          const curVer =
+            typeof existing.version === 'number' && Number.isInteger(existing.version) && existing.version >= 1
+              ? existing.version
+              : 1;
+          const payload: Record<string, unknown> = {
+            version: curVer + 1,
+            updatedAt: serverTimestamp(),
+          };
+          if (updates.name !== undefined) payload.name = updates.name.trim().slice(0, 120) || existing.name;
+          if (updates.defaultMealType !== undefined) payload.defaultMealType = updates.defaultMealType;
+          if (updates.isFavorite !== undefined) payload.isFavorite = Boolean(updates.isFavorite);
+          if (updates.items !== undefined) {
+            const nextItems = updates.items
+              .slice(0, MAX_SAVED_MEAL_ITEMS)
+              .map(sanitizeFoodItemSnapshot);
+            if (nextItems.length === 0) {
+              throw new Error('Saved meal must contain at least one item.');
+            }
+            Object.assign(payload, { items: nextItems }, computeSavedMealTotals(nextItems));
+          }
+          tx.update(ref, payload);
+        });
+        setErrorBanner(null);
+        return true;
+      } catch (err) {
+        const info = handleFirestoreError(err, OperationType.UPDATE, `weight_saved_meals/${id}`);
+        setErrorBanner(formatUserFriendlyError(err, info.error));
+        return false;
+      }
+    },
+    [ensureSignedIn],
+  );
+
+  const deleteSavedMeal = useCallback(
+    async (id: string): Promise<boolean> => {
+      const currentUser = await ensureSignedIn();
+      if (!currentUser) return false;
+      try {
+        await deleteDoc(doc(db, 'weight_saved_meals', id));
+        setErrorBanner(null);
+        return true;
+      } catch (err) {
+        const info = handleFirestoreError(err, OperationType.DELETE, `weight_saved_meals/${id}`);
+        setErrorBanner(formatUserFriendlyError(err, info.error));
+        return false;
+      }
+    },
+    [ensureSignedIn],
+  );
+
+  const toggleFavoriteSavedMeal = useCallback(
+    async (id: string, nextFav: boolean): Promise<boolean> => {
+      return updateSavedMeal(id, { isFavorite: nextFav });
+    },
+    [updateSavedMeal],
+  );
+
   const value = useMemo<AppContextValue>(
     () => ({
       user,
@@ -917,8 +1339,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       weightEntries,
       dailyStatuses,
       customFoods,
+      recipes,
+      savedMeals,
       saveProfile,
       addFoodEntry,
+      addFoodEntriesBatch,
       updateFoodEntry,
       deleteFoodEntry,
       copyMealFromYesterday,
@@ -932,6 +1357,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
       updateCustomFood,
       deleteCustomFood,
       toggleFavoriteFood,
+      createRecipe,
+      updateRecipe,
+      deleteRecipe,
+      toggleFavoriteRecipe,
+      createSavedMeal,
+      updateSavedMeal,
+      deleteSavedMeal,
+      toggleFavoriteSavedMeal,
     }),
     [
       user,
@@ -951,8 +1384,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       weightEntries,
       dailyStatuses,
       customFoods,
+      recipes,
+      savedMeals,
       saveProfile,
       addFoodEntry,
+      addFoodEntriesBatch,
       updateFoodEntry,
       deleteFoodEntry,
       copyMealFromYesterday,
@@ -966,6 +1402,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
       updateCustomFood,
       deleteCustomFood,
       toggleFavoriteFood,
+      createRecipe,
+      updateRecipe,
+      deleteRecipe,
+      toggleFavoriteRecipe,
+      createSavedMeal,
+      updateSavedMeal,
+      deleteSavedMeal,
+      toggleFavoriteSavedMeal,
     ],
   );
 

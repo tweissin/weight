@@ -59,15 +59,15 @@ flowchart LR
   - Viewer-request CloudFront Function (`weight-pwa-aws-spa-rewrite`) rewriting `/weight`, `/weight/`, and unknown SPA subpaths under `/weight/` to `/weight/index.html`
   - Least-privilege GitHub Actions deployer identity (IAM user or keyless GitHub OIDC role) scoped strictly to the `weight/` prefix and CloudFront invalidation
 - **Automated Deployment ([`.github/workflows/deploy-aws.yml`](../.github/workflows/deploy-aws.yml)):**
-  - Triggers on pushes to `main` touching frontend/build files (`src/**`, `public/**`, `index.html`, `package.json`, `package-lock.json`, `vite.config.ts`, `tsconfig.json`, `firebase-applet-config.json`, or the workflow file itself), plus manual `workflow_dispatch`.
+  - Triggers on pushes to `main` touching frontend/build/test files (`src/**`, `public/**`, `tests/**`, `index.html`, `package.json`, `package-lock.json`, `vite.config.ts`, `tsconfig.json`, `firebase-applet-config.json`, or the workflow file itself), plus manual `workflow_dispatch`.
   - **Does *not* trigger** on docs-only (`docs/**`, `README.md`) or backend-only (`functions/**`, `firestore.rules`) merges.
-  - Runs `npm ci` → `npm run typecheck` → `npm run build` on Node.js 22.
+  - Runs `npm ci` → `npm run typecheck` → `npm test` → `npm run build` on Node.js 22.
   - Syncs `dist/` to `s3://<YOUR_BUCKET>/<prefix>/` with tiered `Cache-Control` headers:
     - `assets/*` (content-hashed JS/CSS): `public, max-age=31536000, immutable`
     - Static icons & non-shell files: `public, max-age=86400`
     - `index.html`, `sw.js`, `manifest.json`: `no-cache, no-store, must-revalidate` (so updates roll out immediately)
   - Creates a CloudFront invalidation for `/weight` and `/weight/*` when `AWS_CLOUDFRONT_DISTRIBUTION_ID` is configured.
-- **Service Worker:** [`public/sw.js`](../public/sw.js) uses network-first caching under `/weight/` (never caching auth or API hosts). Bump `CACHE_NAME` (currently `calora-weight-v3` on `main`; `calora-weight-v4` in PR #9) when changing app-shell assets or major auth/UI flows.
+- **Service Worker:** [`public/sw.js`](../public/sw.js) uses network-first caching under `/weight/` (never caching auth or API hosts). Bump `CACHE_NAME` (currently `calora-weight-v5` on `feat/phase-2-food-modeling`) when changing app-shell assets or major auth/UI flows.
 
 ---
 
@@ -95,7 +95,9 @@ Calora shares the `(default)` Cloud Firestore database in `shopping-list-c3ab2` 
 | `weight_exercise_entries/{entryId}` | Web client (`ownerId == uid`) + API read/write | Exercise logs; composite index `(ownerId ASC, date ASC)` |
 | `weight_entries/{uid}_{YYYY-MM-DD}` | Web client (`ownerId == uid`) + API read/write | Daily body weigh-ins; composite index `(ownerId ASC, date ASC)` |
 | `weight_daily_status/{uid}_{YYYY-MM-DD}` | Web client (`ownerId == uid`) + API read/write | Done Logging flag & water intake |
-| `weight_custom_foods/{foodId}` | Web client (`ownerId == uid`) + API read/write | Reusable foods & favorites |
+| `weight_custom_foods/{foodId}` | Web client (`ownerId == uid`) + API read/write | Reusable foods & favorites (optional `gramsPerServing`/`mlPerServing` conversion hints) |
+| `weight_recipes/{recipeId}` | Web client (`ownerId == uid`) | Multi-ingredient recipes with per-serving nutrition & optional cooked `totalGrams` (single-field `ownerId` query + client-side sort; no composite index needed) |
+| `weight_saved_meals/{mealId}` | Web client (`ownerId == uid`) | Reusable meal combos for one-tap logging (single-field `ownerId` query + client-side sort; no composite index needed) |
 | `weight_audit_log` | **Server only** (denied in rules) | Atomic diff-only audit trail (`expiresAt` TTL: 365 days) |
 | `weight_idempotency` | **Server only** (denied in rules) | `POST` replay protection (`expiresAt` TTL: 24 hours) |
 | `weight_rate_limits` | **Server only** (denied in rules) | Per-principal write buckets (`expiresAt` TTL enabled) |
@@ -108,13 +110,15 @@ Full field definitions live in [`firebase-blueprint.json`](../firebase-blueprint
 1. **Nutrition totals vs. per-serving semantics:**
    - `weight_food_entries` stores **total** nutrition for the logged `servingAmount` (e.g., 2 eggs stores `144` kcal, not `72`).
    - `weight_custom_foods` stores nutrition **per `servingSize` of `servingUnit`**.
+   - `weight_recipes` stores **per-serving** nutrition computed from `ingredients` divided by `servings` (with optional `totalGrams` for weight-based logging).
+   - `weight_saved_meals` stores `total*` sums over `items`, intentionally clamped client-side by `computeSavedMealTotals` to the collection's Firestore rule ceilings (`20000` kcal, `2000` g macros, `1000` g sat fat/fiber, `100000` mg sodium).
 2. **Native Firestore `Timestamp`s:** `createdAt` and `updatedAt` (and `weight_audit_log.timestamp`) are stored as native Firestore `Timestamp` objects and serialized to ISO 8601 strings in `museWeightApi` JSON responses.
 3. **Strict numeric types:** `calories`, `sodiumMg`, `durationMin`, `caloriesBurned`, `waterOz`, and `waterGoalOz` are integers (`isIntInRange` in `firestore.rules`). Macro/serving/weight fields use deterministic decimal rounding (`0.1` g macros / `0.1` lb weights, `0.01` serving amounts).
 4. **Optimistic concurrency (`version`) & provenance (`source`):**
-   - Applies to all 5 mutable collections: `weight_food_entries`, `weight_custom_foods`, `weight_exercise_entries`, `weight_entries`, and `weight_daily_status`.
+   - Applies to all 7 mutable collections: `weight_food_entries`, `weight_custom_foods`, `weight_exercise_entries`, `weight_entries`, `weight_daily_status`, `weight_recipes`, and `weight_saved_meals`.
    - New web creates stamp `version: 1, source: 'web'`; API creates stamp `version: 1, source: 'muse'`.
    - `source` is immutable after creation.
-   - Web edits (`updateFoodEntry`, `updateCustomFood`, `logWeight`, `toggleDoneLogging`, `adjustWater` in [`src/context/AppContext.tsx`](../src/context/AppContext.tsx)) run inside `runTransaction` to atomically increment `version` by `1` (setting unversioned legacy docs to `2`, matching the `1` backfilled on read) so Muse `If-Match` updates cannot silently overwrite manual edits.
+   - Web edits (`updateFoodEntry`, `updateCustomFood`, `logWeight`, `toggleDoneLogging`, `adjustWater`, `updateRecipe`, `updateSavedMeal` in [`src/context/AppContext.tsx`](../src/context/AppContext.tsx)) run inside `runTransaction` to atomically increment `version` by `1` (setting unversioned legacy docs to `2`, matching the `1` backfilled on read) so Muse `If-Match` updates cannot silently overwrite manual edits. The two Phase 2 collections (`weight_recipes` and `weight_saved_meals`) enforce required `source == 'web'` and `version == 1` on browser create and strict `version == resource.data.get('version', 1) + 1` on update.
 5. **Cross-runtime parity:** [`src/utils/calculations.ts`](../src/utils/calculations.ts) (`computeDailySummary`, `calculateRecommendedBudget`) and [`functions/src/summary.js`](../functions/src/summary.js) are tested against shared golden fixtures in [`shared/summary-golden-fixtures.json`](../shared/summary-golden-fixtures.json) and parity tests so the PWA and API always agree.
 
 ---
@@ -123,7 +127,7 @@ Full field definitions live in [`firebase-blueprint.json`](../firebase-blueprint
 
 | Component | Source Files | Deploy Trigger | Verification / Ops Command |
 | --- | --- | --- | --- |
-| **Calora PWA (Frontend)** | `src/`, `public/`, `index.html`, `vite.config.ts` | **Automatic** on merge to `main` via `.github/workflows/deploy-aws.yml` | `npm run typecheck && npm run build` |
+| **Calora PWA (Frontend)** | `src/`, `public/`, `tests/`, `index.html`, `vite.config.ts` | **Automatic** on merge to `main` via `.github/workflows/deploy-aws.yml` | `npm run typecheck && npm test && npm run build` |
 | **Muse Weight API** | `functions/` | **Manual** `gcloud functions deploy museWeightApi` (see [runbook](muse-weight-api.md#11-operator-runbook-gcloud-openssl--verification-commands)) | `npm --prefix functions test` |
 | **Firestore Security Rules** | `firestore.rules` | **Manual** after independent `firebase-rules-auditor` score `>= 4/5` on `weight_*` (`shopping_*` verbatim) | `npm run lint:rules` |
 | **Firestore Indexes & TTLs** | Documented in [muse-weight-api.md](muse-weight-api.md#11-operator-runbook-gcloud-openssl--verification-commands) | **Manual** via `gcloud firestore` | `gcloud firestore indexes composite list` |

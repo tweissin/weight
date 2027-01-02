@@ -12,14 +12,14 @@ import {
   User as UserIcon,
 } from 'lucide-react';
 import { AuthBanner } from './components/AuthBanner';
-import { AddFoodModal } from './components/AddFoodModal';
+import { AddFoodModal, type AddFoodModalTab } from './components/AddFoodModal';
 import { DashboardView } from './components/DashboardView';
 import { GoalsView } from './components/GoalsView';
 import { LogExerciseModal } from './components/LogExerciseModal';
 import { LogView } from './components/LogView';
 import { RecordWeightModal } from './components/RecordWeightModal';
 import { AppProvider, useApp } from './context/AppContext';
-import type { ActiveTab, FoodEntry, GoalTimeframe, MealType } from './types';
+import type { ActiveTab, FoodEntry, FoodItemSnapshot, GoalTimeframe, MealType } from './types';
 import { formatHeaderDate, getTodayStr, shiftDateStr } from './utils/calculations';
 
 function AppShell() {
@@ -36,12 +36,23 @@ function AppShell() {
     foodEntries,
     weightEntries,
     customFoods,
+    recipes,
+    savedMeals,
     addFoodEntry,
+    addFoodEntriesBatch,
     updateFoodEntry,
     addExerciseEntry,
     logWeight,
     createCustomFood,
     toggleFavoriteFood,
+    createRecipe,
+    updateRecipe,
+    deleteRecipe,
+    toggleFavoriteRecipe,
+    createSavedMeal,
+    updateSavedMeal,
+    deleteSavedMeal,
+    toggleFavoriteSavedMeal,
   } = useApp();
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('log');
@@ -49,6 +60,10 @@ function AppShell() {
 
   const [foodModalOpen, setFoodModalOpen] = useState(false);
   const [foodModalMeal, setFoodModalMeal] = useState<MealType>('breakfast');
+  const [foodModalInitialTab, setFoodModalInitialTab] = useState<AddFoodModalTab>('search');
+  const [initialSavedMealItems, setInitialSavedMealItems] = useState<FoodItemSnapshot[] | undefined>(
+    undefined,
+  );
   const [editingEntry, setEditingEntry] = useState<FoodEntry | null>(null);
   const [exerciseModalOpen, setExerciseModalOpen] = useState(false);
   const [weightModalOpen, setWeightModalOpen] = useState(false);
@@ -96,13 +111,39 @@ function AppShell() {
 
   const openAddFood = (meal: MealType) => {
     setEditingEntry(null);
+    setFoodModalInitialTab('search');
+    setInitialSavedMealItems(undefined);
     setFoodModalMeal(meal);
     setFoodModalOpen(true);
   };
 
   const openEditFood = (entry: FoodEntry) => {
     setEditingEntry(entry);
+    setFoodModalInitialTab('search');
+    setInitialSavedMealItems(undefined);
     setFoodModalMeal(entry.mealType);
+    setFoodModalOpen(true);
+  };
+
+  const openSaveMealFromEntries = (meal: MealType, entries: FoodEntry[]) => {
+    setEditingEntry(null);
+    setFoodModalMeal(meal);
+    setFoodModalInitialTab('meals');
+    setInitialSavedMealItems(
+      entries.map((e) => ({
+        name: e.name,
+        brand: e.brand,
+        servingAmount: e.servingAmount,
+        servingUnit: e.servingUnit,
+        calories: e.calories,
+        proteinG: e.proteinG,
+        carbsG: e.carbsG,
+        fatG: e.fatG,
+        satFatG: e.satFatG,
+        sodiumMg: e.sodiumMg,
+        fiberG: e.fiberG,
+      })),
+    );
     setFoodModalOpen(true);
   };
 
@@ -384,6 +425,7 @@ function AppShell() {
             <LogView
               onOpenAddFood={openAddFood}
               onEditFoodEntry={openEditFood}
+              onSaveMealFromEntries={openSaveMealFromEntries}
               onOpenExerciseModal={() => setExerciseModalOpen(true)}
               onOpenGoalsPlan={openGoalsPlan}
               onToast={showToast}
@@ -453,15 +495,25 @@ function AppShell() {
           initialMeal={foodModalMeal}
           selectedDate={selectedDate}
           editingEntry={editingEntry}
+          initialTab={foodModalInitialTab}
+          initialSavedMealItems={initialSavedMealItems}
           foodEntries={foodEntries}
           customFoods={customFoods}
+          recipes={recipes}
+          savedMeals={savedMeals}
           onClose={() => {
             setFoodModalOpen(false);
             setEditingEntry(null);
+            setInitialSavedMealItems(undefined);
           }}
           onLogFood={async (input) => {
             const ok = await addFoodEntry(input);
             if (ok) showToast(`Logged ${input.name}`);
+            return ok;
+          }}
+          onLogFoodBatch={async (inputs) => {
+            const ok = await addFoodEntriesBatch(inputs);
+            if (ok) showToast(`Logged ${inputs.length} item${inputs.length === 1 ? '' : 's'}`);
             return ok;
           }}
           onUpdateEntry={async (id, updates) => {
@@ -475,6 +527,38 @@ function AppShell() {
             return id;
           }}
           onToggleFavorite={toggleFavoriteFood}
+          onCreateRecipe={async (input) => {
+            const id = await createRecipe(input);
+            if (id) showToast(`Saved recipe ${input.name}`);
+            return id;
+          }}
+          onUpdateRecipe={async (id, updates) => {
+            const ok = await updateRecipe(id, updates);
+            if (ok) showToast('Recipe updated');
+            return ok;
+          }}
+          onDeleteRecipe={async (id) => {
+            const ok = await deleteRecipe(id);
+            if (ok) showToast('Recipe removed');
+            return ok;
+          }}
+          onToggleFavoriteRecipe={toggleFavoriteRecipe}
+          onCreateSavedMeal={async (input) => {
+            const id = await createSavedMeal(input);
+            if (id) showToast(`Saved meal ${input.name}`);
+            return id;
+          }}
+          onUpdateSavedMeal={async (id, updates) => {
+            const ok = await updateSavedMeal(id, updates);
+            if (ok) showToast('Saved meal updated');
+            return ok;
+          }}
+          onDeleteSavedMeal={async (id) => {
+            const ok = await deleteSavedMeal(id);
+            if (ok) showToast('Saved meal removed');
+            return ok;
+          }}
+          onToggleFavoriteSavedMeal={toggleFavoriteSavedMeal}
         />
       )}
 

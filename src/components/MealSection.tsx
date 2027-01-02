@@ -1,4 +1,4 @@
-import { Copy, Flame, Plus, Target, Trash2 } from 'lucide-react';
+import { BookmarkPlus, Copy, Flame, Plus, Target, Trash2 } from 'lucide-react';
 import type { FoodEntry, MealNutrientTarget, MealType } from '../types';
 
 interface MealSectionProps {
@@ -10,6 +10,7 @@ interface MealSectionProps {
   onEditEntry: (entry: FoodEntry) => void;
   onDeleteEntry: (id: string) => void;
   onCopyYesterday: (mealType: MealType) => void;
+  onSaveMeal: (mealType: MealType, entries: FoodEntry[]) => void;
 }
 
 export function MealSection({
@@ -21,6 +22,7 @@ export function MealSection({
   onEditEntry,
   onDeleteEntry,
   onCopyYesterday,
+  onSaveMeal,
 }: MealSectionProps) {
   const totalCalories = entries.reduce((sum, e) => sum + e.calories, 0);
   const totalProtein = entries.reduce((sum, e) => sum + e.proteinG, 0);
@@ -104,7 +106,7 @@ export function MealSection({
         </ul>
       )}
 
-      <div className="meal-footer">
+      <div className="meal-footer" style={{ flexWrap: 'wrap', gap: 8 }}>
         <button
           type="button"
           id={`add-food-${mealType}`}
@@ -115,18 +117,32 @@ export function MealSection({
           Add Food
         </button>
 
-        {hasYesterdayEntries && (
-          <button
-            type="button"
-            id={`copy-yesterday-${mealType}`}
-            className="text-action-btn"
-            onClick={() => onCopyYesterday(mealType)}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
-          >
-            <Copy size={13} />
-            Copy Yesterday
-          </button>
-        )}
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+          {entries.length > 0 && (
+            <button
+              type="button"
+              id={`save-meal-${mealType}`}
+              className="text-action-btn"
+              onClick={() => onSaveMeal(mealType, entries)}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+            >
+              <BookmarkPlus size={13} />
+              Save Meal
+            </button>
+          )}
+          {hasYesterdayEntries && (
+            <button
+              type="button"
+              id={`copy-yesterday-${mealType}`}
+              className="text-action-btn"
+              onClick={() => onCopyYesterday(mealType)}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+            >
+              <Copy size={13} />
+              Copy Yesterday
+            </button>
+          )}
+        </div>
       </div>
     </article>
   );

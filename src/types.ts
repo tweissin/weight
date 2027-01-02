@@ -155,6 +155,8 @@ export interface CustomFood {
   sodiumMg: number;
   fiberG: number;
   isFavorite: boolean;
+  gramsPerServing?: number;
+  mlPerServing?: number;
   version?: number;
   source?: EntrySource;
   createdAt?: unknown;
@@ -175,6 +177,8 @@ export interface NewCustomFoodInput {
   sodiumMg: number;
   fiberG: number;
   isFavorite: boolean;
+  gramsPerServing?: number;
+  mlPerServing?: number;
 }
 
 export interface CatalogFood {
@@ -191,6 +195,85 @@ export interface CatalogFood {
   satFatG: number;
   sodiumMg: number;
   fiberG: number;
+  gramsPerServing?: number;
+  mlPerServing?: number;
+}
+
+export interface FoodItemSnapshot {
+  name: string;
+  brand: string;
+  servingAmount: number;
+  servingUnit: string;
+  calories: number;
+  proteinG: number;
+  carbsG: number;
+  fatG: number;
+  satFatG: number;
+  sodiumMg: number;
+  fiberG: number;
+  grams?: number;
+}
+
+export interface Recipe {
+  id: string;
+  ownerId: string;
+  name: string;
+  category: FoodCategory;
+  servings: number;
+  servingLabel: string;
+  ingredients: FoodItemSnapshot[];
+  calories: number; // per serving
+  proteinG: number; // per serving
+  carbsG: number; // per serving
+  fatG: number; // per serving
+  satFatG: number; // per serving
+  sodiumMg: number; // per serving
+  fiberG: number; // per serving
+  totalGrams?: number;
+  notes?: string;
+  isFavorite: boolean;
+  version?: number;
+  source?: EntrySource;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface NewRecipeInput {
+  name: string;
+  category: FoodCategory;
+  servings: number;
+  servingLabel: string;
+  ingredients: FoodItemSnapshot[];
+  totalGrams?: number;
+  notes?: string;
+  isFavorite: boolean;
+}
+
+export interface SavedMeal {
+  id: string;
+  ownerId: string;
+  name: string;
+  defaultMealType: MealType;
+  items: FoodItemSnapshot[];
+  totalCalories: number;
+  totalProteinG: number;
+  totalCarbsG: number;
+  totalFatG: number;
+  totalSatFatG: number;
+  totalSodiumMg: number;
+  totalFiberG: number;
+  isFavorite: boolean;
+  version?: number;
+  source?: EntrySource;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface NewSavedMealInput {
+  name: string;
+  defaultMealType: MealType;
+  items: FoodItemSnapshot[];
+  isFavorite: boolean;
 }
 
 export interface ExercisePreset {
@@ -259,3 +342,7 @@ export const ALLOWED_FOOD_CATEGORIES: FoodCategory[] = [
   'meals',
   'other',
 ];
+
+export const COMMON_SERVING_UNITS = ['g', 'oz', 'cup', 'ml', 'tbsp', 'each', 'serving'] as const;
+export const MAX_RECIPE_INGREDIENTS = 20;
+export const MAX_SAVED_MEAL_ITEMS = 20;
