@@ -15,6 +15,7 @@ import { MealSection } from './MealSection';
 interface LogViewProps {
   onOpenAddFood: (mealType: MealType) => void;
   onEditFoodEntry: (entry: FoodEntry) => void;
+  onSaveMealFromEntries: (mealType: MealType, entries: FoodEntry[]) => void;
   onOpenExerciseModal: () => void;
   onOpenGoalsPlan: () => void;
   onToast: (message: string) => void;
@@ -23,6 +24,7 @@ interface LogViewProps {
 export function LogView({
   onOpenAddFood,
   onEditFoodEntry,
+  onSaveMealFromEntries,
   onOpenExerciseModal,
   onOpenGoalsPlan,
   onToast,
@@ -141,6 +143,7 @@ export function LogView({
             hasYesterdayEntries={hasYesterday}
             onAddFood={onOpenAddFood}
             onEditEntry={onEditFoodEntry}
+            onSaveMeal={onSaveMealFromEntries}
             onDeleteEntry={async (id) => {
               const ok = await deleteFoodEntry(id);
               if (ok) onToast('Entry removed');

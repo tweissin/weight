@@ -23,9 +23,15 @@ A clean, ad-free, LoseIt-inspired personal weight and calorie control Progressiv
   - **Plan** editor (Imperial/Metric units, Mifflin-St Jeor BMR/TDEE/BMI/Budget, weekly pace, custom budget override, exercise bonus toggle, daily nutrient limits/goals, macro presets, water goal)
 - **Shared Google Sign-In**: Uses the existing `shopping-list-c3ab2` Firebase Web App config so switching between `/finance`, `/shopping`, and `/weight` in the same browser shares your authenticated session. Renders a dedicated `Sign in with Google` gate when signed out and an account popover menu when signed in.
 
+## Phase 2 Features (Richer Food Modeling)
+
+- **Multi-unit servings:** Log foods in `g`, `oz`, `cup`, `ml`, `tbsp`, `fl oz`, `each`, or native serving labels with automatic unit extraction/conversion and optional `gramsPerServing`/`mlPerServing` on custom foods.
+- **Recipes:** Build reusable multi-ingredient recipes (`weight_recipes`) with automatic per-serving nutrition calculation, optional cooked `totalGrams` for weight logging, favorites, editing, and deletion.
+- **Saved Meals:** Save reusable meal combos (`weight_saved_meals`) via the builder or one-tap **Save Meal** on logged meal cards, with checklist subset logging.
+- **Multi-select quick logging:** Select multiple items in `AddFoodModal` and log them together in a single Firestore batch.
+
 ## Planned Next Phases
 
-- **Phase 2:** Multi-unit servings (weight/volume/count), Recipes, and Saved Meals
 - **Phase 3:** LoseIt CSV import/export
 - **Phase 4:** Barcode/UPC scanner (Open Food Facts) & searchable online food database
 
@@ -152,7 +158,7 @@ After running the stack (when `CreateBucket=true`), attach the new resources to 
 ## Shared Firestore Rules Warning
 
 > **Important:** This app shares the `(default)` Firestore database on `shopping-list-c3ab2` with the Shopping List PWA.
-> All Calora collections are namespaced `weight_*` (`weight_profiles`, `weight_food_entries`, `weight_exercise_entries`, `weight_entries`, `weight_daily_status`, `weight_custom_foods`) and restricted strictly to `ownerId == request.auth.uid` within the verified household email allowlist.
+> All Calora collections are namespaced `weight_*` (`weight_profiles`, `weight_food_entries`, `weight_exercise_entries`, `weight_entries`, `weight_daily_status`, `weight_custom_foods`, `weight_recipes`, `weight_saved_meals`) and restricted strictly to `ownerId == request.auth.uid` within the verified household email allowlist.
 > `firestore.rules` in this repo preserves all existing `shopping_*` rules verbatim. **Always review changes carefully before releasing `firestore.rules` so Shopping List is never affected.**
 
 ## Context & Design Docs
@@ -167,6 +173,7 @@ After running the stack (when `CreateBucket=true`), attach the new resources to 
 - `npm run dev` — Start Vite dev server at `/weight/`
 - `npm run build` — Build production static PWA bundle into `dist/`
 - `npm run typecheck` — Run `tsc --noEmit`
+- `npm test` — Run Phase 2 serving/recipe/saved-meal unit tests via Node native test runner (`7 tests`)
 - `npm run preview` — Preview the production `dist/` build locally with Vite
 - `npm run lint:rules` — Lint `firestore.rules` with `@firebase/eslint-plugin-security-rules`
-- `npm --prefix functions test` — Run the `museWeightApi` unit, contract, and summary-parity test suite (19 tests)
+- `npm --prefix functions test` — Run the `museWeightApi` unit, contract, and summary-parity test suite (`23 tests`)

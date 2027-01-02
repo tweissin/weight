@@ -26,15 +26,16 @@ Consolidated view of shipped milestones, queued next phases, and key technical d
   - Reverse sync recipes added for Apple Health → Calora weight & Apple Watch workouts ([`docs/apple-health-ios-shortcut.md`](apple-health-ios-shortcut.md#7-reverse-sync-recipes-apple-health--calora))
 - **Calora → Apple Health Sync (iOS Shortcuts):**
   - Automated daily 8:00 AM Personal Automation syncing yesterday's completed `budget.foodCalories` into Apple Health (`Dietary Energy`) with duplicate guard ([`docs/apple-health-ios-shortcut.md`](apple-health-ios-shortcut.md))
+- **Calora Phase 2 — Richer Food Modeling (branch `feat/phase-2-food-modeling`; `firestore.rules` deployed, PR pending):**
+  - Multi-unit serving engine (`g`, `oz`, `cup`, `ml`, `tbsp`, `fl oz`, `each`, native serving) + optional `gramsPerServing`/`mlPerServing` on custom foods
+  - Multi-ingredient **Recipes** (`weight_recipes`) with automatic per-serving nutrition & optional cooked `totalGrams`
+  - **Saved Meals** (`weight_saved_meals`) with one-tap "Save Meal" from logged meal cards, checklist subset logging, and multi-select quick logging in `AddFoodModal`
+  - Hardened `firestore.rules` (audited `4/5` independently on `weight_*`, `shopping_*` preserved verbatim, deployed ruleset `edf6f2fc-4d64-4420-8df2-1106d090fb34`) and unit tests (`npm test`, 7/7 passing) wired into `deploy-aws.yml`
 
 ---
 
 ## 2. Upcoming / Queued Workstreams
 
-- **Calora Phase 2 — Richer Food Modeling:**
-  - Multi-unit servings (`g`, `oz`, `cup`, `ml`, `tbsp`, `each`)
-  - Multi-ingredient **Recipes** with automatic per-serving nutrition calculation
-  - **Saved Meals** and multi-select quick logging
 - **Calora Phase 3 — LoseIt CSV Import / Export:**
   - Import historical weight entries and food logs from LoseIt CSV exports
   - Export Calora data to CSV for portability and backup

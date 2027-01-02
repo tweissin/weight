@@ -146,6 +146,8 @@
         "sodiumMg": { "type": "number" },
         "fiberG": { "type": "number" },
         "isFavorite": { "type": "boolean" },
+        "gramsPerServing": { "type": "number", "description": "Optional grams per serving for weight unit conversions (0.1-10000)." },
+        "mlPerServing": { "type": "number", "description": "Optional ml per serving for volume unit conversions (0.1-10000)." },
         "version": { "type": "integer", "minimum": 1, "description": "Optional optimistic concurrency version incremented on every write." },
         "source": { "type": "string", "enum": ["web", "muse"], "description": "Optional immutable entry provenance." },
         "createdAt": { "type": "string", "format": "firestore-timestamp", "description": "Firestore server timestamp." },
@@ -155,6 +157,66 @@
         "ownerId", "name", "brand", "category", "servingSize", "servingUnit",
         "calories", "proteinG", "carbsG", "fatG", "satFatG", "sodiumMg",
         "fiberG", "isFavorite", "createdAt", "updatedAt"
+      ]
+    },
+    "WeightRecipe": {
+      "title": "Weight Recipe",
+      "description": "Multi-ingredient recipe with automatic per-serving nutrition for Calora.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "enum": ["breakfast", "protein", "grains", "produce", "dairy", "snacks", "beverages", "meals", "other"] },
+        "servings": { "type": "number", "description": "Yield in servings (0.5-100)." },
+        "servingLabel": { "type": "string", "maxLength": 40 },
+        "ingredients": { "type": "array", "minItems": 1, "maxItems": 20, "description": "List of FoodItemSnapshot ingredient maps." },
+        "calories": { "type": "integer", "description": "Per-serving calories (0-10000)." },
+        "proteinG": { "type": "number" },
+        "carbsG": { "type": "number" },
+        "fatG": { "type": "number" },
+        "satFatG": { "type": "number" },
+        "sodiumMg": { "type": "integer", "description": "Per-serving sodium mg (0-50000)." },
+        "fiberG": { "type": "number" },
+        "totalGrams": { "type": "number", "description": "Optional total cooked weight in grams (1-50000)." },
+        "notes": { "type": "string", "maxLength": 300 },
+        "isFavorite": { "type": "boolean" },
+        "version": { "type": "integer", "minimum": 1, "maximum": 1000000000 },
+        "source": { "type": "string", "enum": ["web", "muse"] },
+        "createdAt": { "type": "string", "format": "firestore-timestamp" },
+        "updatedAt": { "type": "string", "format": "firestore-timestamp" }
+      },
+      "required": [
+        "ownerId", "name", "category", "servings", "servingLabel", "ingredients",
+        "calories", "proteinG", "carbsG", "fatG", "satFatG", "sodiumMg",
+        "fiberG", "isFavorite", "version", "source", "createdAt", "updatedAt"
+      ]
+    },
+    "WeightSavedMeal": {
+      "title": "Weight Saved Meal",
+      "description": "Reusable meal combo of food items for one-tap logging in Calora.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "defaultMealType": { "type": "string", "enum": ["breakfast", "lunch", "dinner", "snacks"] },
+        "items": { "type": "array", "minItems": 1, "maxItems": 20, "description": "List of FoodItemSnapshot item maps." },
+        "totalCalories": { "type": "integer", "description": "Sum calories (0-20000); client-side computeSavedMealTotals clamps sums to this ceiling." },
+        "totalProteinG": { "type": "number" },
+        "totalCarbsG": { "type": "number" },
+        "totalFatG": { "type": "number" },
+        "totalSatFatG": { "type": "number" },
+        "totalSodiumMg": { "type": "integer", "description": "Sum sodium mg (0-100000); client-side computeSavedMealTotals clamps sums to this ceiling." },
+        "totalFiberG": { "type": "number" },
+        "isFavorite": { "type": "boolean" },
+        "version": { "type": "integer", "minimum": 1, "maximum": 1000000000 },
+        "source": { "type": "string", "enum": ["web", "muse"] },
+        "createdAt": { "type": "string", "format": "firestore-timestamp" },
+        "updatedAt": { "type": "string", "format": "firestore-timestamp" }
+      },
+      "required": [
+        "ownerId", "name", "defaultMealType", "items", "totalCalories",
+        "totalProteinG", "totalCarbsG", "totalFatG", "totalSatFatG",
+        "totalSodiumMg", "totalFiberG", "isFavorite", "version", "source", "createdAt", "updatedAt"
       ]
     }
   },
@@ -182,6 +244,14 @@
     "/weight_custom_foods/{foodId}": {
       "schema": "WeightCustomFood",
       "description": "Private custom foods and favorites per user."
+    },
+    "/weight_recipes/{recipeId}": {
+      "schema": "WeightRecipe",
+      "description": "Private multi-ingredient recipes per user."
+    },
+    "/weight_saved_meals/{mealId}": {
+      "schema": "WeightSavedMeal",
+      "description": "Private reusable saved meal combos per user."
     }
   }
 }

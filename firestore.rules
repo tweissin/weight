@@ -15,7 +15,7 @@ rules_version = '2';
 //     fiberGoalG (int 5..120), carbsPct/fatPct/proteinPct (int 5..80, sum == 100),
 //     dailyWaterGoalOz (int 8..300), createdAt (timestamp), updatedAt (timestamp)
 //   - weight_food_entries/{entryId}: ownerId, date (YYYY-MM-DD), mealType, name (1..120, non-blank),
-//     brand (<=80), servingUnit (1..40, non-blank), servingAmount (0.05..1000), calories (int 0..10000),
+//     brand (<=80), servingUnit (1..40, non-blank), servingAmount (0.05..5000), calories (int 0..10000),
 //     proteinG/carbsG/fatG (0..1000), satFatG/fiberG (0..500), sodiumMg (int 0..50000), isQuickAdd (bool),
 //     version (optional int 1..1000000000), source (optional immutable 'web' | 'muse'), createdAt, updatedAt
 //   - weight_exercise_entries/{entryId}: ownerId, date (YYYY-MM-DD), name (1..100, non-blank), category,
@@ -29,7 +29,19 @@ rules_version = '2';
 //   - weight_custom_foods/{foodId}: ownerId, name (1..120, non-blank), brand (<=80), category,
 //     servingSize (0.05..5000), servingUnit (1..40, non-blank), calories (int 0..10000),
 //     proteinG/carbsG/fatG (0..1000), satFatG/fiberG (0..500), sodiumMg (int 0..50000), isFavorite (bool),
+//     gramsPerServing (optional 0.1..10000), mlPerServing (optional 0.1..10000),
 //     version (optional int 1..1000000000), source (optional immutable 'web' | 'muse'), createdAt, updatedAt
+//   - weight_recipes/{recipeId}: ownerId, name (1..120, non-blank), category, servings (0.5..100),
+//     servingLabel (1..40, non-blank), ingredients (list 1..20 FoodItemSnapshot maps; list type & length
+//     validated in rules to stay well under Firestore's 1,000-expression limit; item snapshots sanitized client-side),
+//     per-serving calories (int 0..10000), proteinG/carbsG/fatG (0..1000), satFatG/fiberG (0..500),
+//     sodiumMg (int 0..50000), totalGrams (optional 1..50000), notes (optional <=300), isFavorite (bool),
+//     version (required int 1..1000000000), source (required immutable 'web' | 'muse'), createdAt, updatedAt
+//   - weight_saved_meals/{mealId}: ownerId, name (1..120, non-blank), defaultMealType,
+//     items (list 1..20 FoodItemSnapshot maps; aggregates intentionally clamped client-side to meal ceilings),
+//     totalCalories (int 0..20000), totalProteinG/totalCarbsG/totalFatG (0..2000), totalSatFatG/totalFiberG (0..1000),
+//     totalSodiumMg (int 0..100000), isFavorite (bool),
+//     version (required int 1..1000000000), source (required immutable 'web' | 'muse'), createdAt, updatedAt
 //   - weight_audit_log/{docId} (denied to browser clients; museWeightApi server-only)
 //   - weight_idempotency/{docId} (denied to browser clients; museWeightApi server-only)
 //   - weight_rate_limits/{docId} (denied to browser clients; museWeightApi server-only)
@@ -40,8 +52,11 @@ rules_version = '2';
 //   ownerId == request.auth.uid (weight_profiles denies list and binds userId == request.auth.uid;
 //   weight_entries and weight_daily_status enforce deterministic {uid}_{YYYY-MM-DD} IDs including on
 //   non-existent getDoc() existence checks prior to create; weight_food_entries, weight_custom_foods,
-//   weight_exercise_entries, weight_entries, and weight_daily_status enforce source == 'web' and
-//   version == 1 on browser create if supplied, immutable source on update, and non-regressing version on update).
+//   weight_exercise_entries, weight_entries, and weight_daily_status enforce optional source == 'web'
+//   and version == 1 on browser create if supplied, immutable source on update, and non-regressing
+//   version on update; weight_recipes and weight_saved_meals require source == 'web' and version == 1
+//   on browser create, immutable source, and strict version == resource.data.get('version', 1) + 1
+//   on update).
 // - weight_audit_log, weight_idempotency, weight_rate_limits: denied to all browser clients.
 // - All other paths: denied by default.
 
@@ -168,7 +183,7 @@ service cloud.firestore {
         && isNonBlankString(data.name, 120)
         && isBoundedString(data.brand, 0, 80)
         && isNonBlankString(data.servingUnit, 40)
-        && isInRange(data.servingAmount, 0.05, 1000)
+        && isInRange(data.servingAmount, 0.05, 5000)
         && isIntInRange(data.calories, 0, 10000)
         && isInRange(data.proteinG, 0, 1000)
         && isInRange(data.carbsG, 0, 1000)
@@ -253,7 +268,8 @@ service cloud.firestore {
       let allowed = [
         'ownerId', 'name', 'brand', 'category', 'servingSize', 'servingUnit',
         'calories', 'proteinG', 'carbsG', 'fatG', 'satFatG', 'sodiumMg',
-        'fiberG', 'isFavorite', 'version', 'source', 'createdAt', 'updatedAt'
+        'fiberG', 'isFavorite', 'gramsPerServing', 'mlPerServing',
+        'version', 'source', 'createdAt', 'updatedAt'
       ];
       return hasRequiredFields(required)
         && hasOnlyAllowedFields(allowed)
@@ -271,8 +287,81 @@ service cloud.firestore {
         && isIntInRange(data.sodiumMg, 0, 50000)
         && isInRange(data.fiberG, 0, 500)
         && data.isFavorite is bool
+        && (!('gramsPerServing' in data) || isInRange(data.gramsPerServing, 0.1, 10000))
+        && (!('mlPerServing' in data) || isInRange(data.mlPerServing, 0.1, 10000))
         && (!('version' in data) || isIntInRange(data.version, 1, 1000000000))
         && (!('source' in data) || data.source in ['web', 'muse'])
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Firestore Rules has no loop primitive and enforces a hard 1,000-expression-per-request limit.
+    // Validate list type and cardinality (1..20); per-item FoodItemSnapshot schema/clamping is enforced client-side.
+    function isValidFoodItemList(items) {
+      return items is list && items.size() >= 1 && items.size() <= 20;
+    }
+
+    function isValidRecipe(data) {
+      let required = [
+        'ownerId', 'name', 'category', 'servings', 'servingLabel', 'ingredients',
+        'calories', 'proteinG', 'carbsG', 'fatG', 'satFatG', 'sodiumMg',
+        'fiberG', 'isFavorite', 'version', 'source', 'createdAt', 'updatedAt'
+      ];
+      let allowed = [
+        'ownerId', 'name', 'category', 'servings', 'servingLabel', 'ingredients',
+        'calories', 'proteinG', 'carbsG', 'fatG', 'satFatG', 'sodiumMg',
+        'fiberG', 'isFavorite', 'totalGrams', 'notes', 'version', 'source',
+        'createdAt', 'updatedAt'
+      ];
+      return hasRequiredFields(required)
+        && hasOnlyAllowedFields(allowed)
+        && isNonBlankString(data.ownerId, 128)
+        && isNonBlankString(data.name, 120)
+        && data.category in ['breakfast', 'protein', 'grains', 'produce', 'dairy', 'snacks', 'beverages', 'meals', 'other']
+        && isInRange(data.servings, 0.5, 100)
+        && isNonBlankString(data.servingLabel, 40)
+        && isValidFoodItemList(data.ingredients)
+        && isIntInRange(data.calories, 0, 10000)
+        && isInRange(data.proteinG, 0, 1000)
+        && isInRange(data.carbsG, 0, 1000)
+        && isInRange(data.fatG, 0, 1000)
+        && isInRange(data.satFatG, 0, 500)
+        && isIntInRange(data.sodiumMg, 0, 50000)
+        && isInRange(data.fiberG, 0, 500)
+        && (!('totalGrams' in data) || isInRange(data.totalGrams, 1, 50000))
+        && (!('notes' in data) || isBoundedString(data.notes, 0, 300))
+        && data.isFavorite is bool
+        && isIntInRange(data.version, 1, 1000000000)
+        && data.source in ['web', 'muse']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSavedMeal(data) {
+      let required = [
+        'ownerId', 'name', 'defaultMealType', 'items',
+        'totalCalories', 'totalProteinG', 'totalCarbsG', 'totalFatG',
+        'totalSatFatG', 'totalSodiumMg', 'totalFiberG', 'isFavorite',
+        'version', 'source', 'createdAt', 'updatedAt'
+      ];
+      let allowed = required;
+      return hasRequiredFields(required)
+        && hasOnlyAllowedFields(allowed)
+        && isNonBlankString(data.ownerId, 128)
+        && isNonBlankString(data.name, 120)
+        && data.defaultMealType in ['breakfast', 'lunch', 'dinner', 'snacks']
+        && isValidFoodItemList(data.items)
+        // computeSavedMealTotals clamps saved-meal aggregates to these exact ceilings client-side.
+        && isIntInRange(data.totalCalories, 0, 20000)
+        && isInRange(data.totalProteinG, 0, 2000)
+        && isInRange(data.totalCarbsG, 0, 2000)
+        && isInRange(data.totalFatG, 0, 2000)
+        && isInRange(data.totalSatFatG, 0, 1000)
+        && isIntInRange(data.totalSodiumMg, 0, 100000)
+        && isInRange(data.totalFiberG, 0, 1000)
+        && data.isFavorite is bool
+        && isIntInRange(data.version, 1, 1000000000)
+        && data.source in ['web', 'muse']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -434,6 +523,42 @@ service cloud.firestore {
         && (('source' in resource.data && 'source' in request.resource.data && request.resource.data.source == resource.data.source)
           || (!('source' in resource.data) && (!('source' in request.resource.data) || request.resource.data.source == 'web')))
         && (!('version' in resource.data) || ('version' in request.resource.data && request.resource.data.version >= resource.data.version))
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /weight_recipes/{recipeId} {
+      allow get, list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidRecipe(request.resource.data)
+        && request.resource.data.source == 'web'
+        && request.resource.data.version == 1
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && isValidRecipe(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt', 'source'])
+        && request.resource.data.version == resource.data.get('version', 1) + 1
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /weight_saved_meals/{mealId} {
+      allow get, list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidSavedMeal(request.resource.data)
+        && request.resource.data.source == 'web'
+        && request.resource.data.version == 1
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && isValidSavedMeal(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt', 'source'])
+        && request.resource.data.version == resource.data.get('version', 1) + 1
         && request.resource.data.updatedAt == request.time;
       allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
     }
